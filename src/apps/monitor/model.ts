@@ -4,6 +4,8 @@
 // numbers are real: bytes this page has downloaded (Resource Timing) and the origin's storage estimate.
 import type { Win } from "../../os/windows";
 
+export { formatBytes } from "../../lib/units";
+
 export const SAMPLES = 60;
 
 /** Next value of a mean-reverting random walk clamped to [min, max]. */
@@ -156,19 +158,6 @@ export function sortProcesses(list: Proc[], key: SortKey, descending: boolean): 
     return order || a.pid - b.pid;
   });
   return descending ? sorted.reverse() : sorted;
-}
-
-/** "1.2 MB", "312.6 MB", "2.1 GB" — GNOME uses decimal units. Input in bytes. */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1000) return `${Math.round(bytes)} bytes`;
-  const units = ["kB", "MB", "GB", "TB"];
-  let value = bytes / 1000;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 /** Bytes this page has received so far, from the Resource Timing API (0 where it is unavailable). */
