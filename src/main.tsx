@@ -16,10 +16,16 @@ const SCREENS = { boot: BootSplash, login: LoginScreen, off: PowerOff };
 function Root() {
   const theme = useOS((state) => state.settings.theme);
   const accent = useOS((state) => state.settings.accent);
+  const { largeText, reduceMotion, highContrast } = useOS((state) => state.settings);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    document.documentElement.style.setProperty("--accent", accent);
-  }, [theme, accent]);
+    const html = document.documentElement;
+    html.dataset.theme = theme;
+    html.style.setProperty("--accent", accent);
+    // Settings › Accessibility: Large Text scales rem-based UI by 125 % like GNOME's text-scaling-factor.
+    html.style.fontSize = largeText ? "125%" : "";
+    html.toggleAttribute("data-reduce-motion", reduceMotion);
+    html.toggleAttribute("data-high-contrast", highContrast);
+  }, [theme, accent, largeText, reduceMotion, highContrast]);
   const session = useOS((state) => state.session);
   const locked = useOS((state) => state.locked);
   if (session !== "desktop") {

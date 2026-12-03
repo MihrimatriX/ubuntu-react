@@ -173,7 +173,6 @@ Battery Status API'yi destekliyorsa pil durumu da gerçektir.
   Chromium'un Keyboard Lock API'si bunları sayfaya iletir. Her kısayolun tarayıcıyla çakışmayan bir karşılığı da var
   ve Settings › Keyboard'da listelenir; örneğin Etkinlikler için Ctrl+Shift+Space, Alt+Tab için Alt+\`.
 - `localStorage` yaklaşık 5 MB'tır. Data URL olarak saklanan büyük görseller bunu çabuk doldurur.
-- Terminalin satır editörü komutun tek satıra sığdığını varsayar; satır kayınca imleci takip etmez.
 - Dolu bir hücreye bırakılan masaüstü ikonu yerinde kalır. Ubuntu'nun masaüstü ikonları (DING) onu bir sonraki boş
   hücreye iterdi.
 - Masaüstü istemci tarafında çizildiği için JavaScript çalıştırmayan arama motoru botları yalnızca meta
