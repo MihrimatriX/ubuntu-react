@@ -1,57 +1,95 @@
-// Image Viewer (Loupe): zoom with wheel / trackpad pinch (ctrl+wheel) / buttons, drag to pan, fit or 1:1,
-// rotate, and ←/→ through the other images in the same folder. Image files hold their URL as content.
+// Image Viewer (Loupe 46): the image on the window background with on-screen controls that appear while the
+// pointer moves (previous/next at the sides; rotate and zoom at the bottom), an Image Properties sidebar
+// (Alt+Enter), and Loupe's menu: Open, Show in Folder, Copy, Set as Background, Move to Trash (with Undo).
+// Zoom with the wheel or the keyboard, drag to pan, double-click toggles best fit and 100%. Image files
+// hold their URL as content; dropping image files from your computer copies them into ~/Pictures.
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, FolderOpen, Maximize, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
-import { HOME, basename, dirname, list } from "../../os/fs";
+import {
+  ChevronLeft,
+  ChevronRight,
+  FolderOpen,
+  ImageIcon,
+  Info,
+  RotateCcw,
+  RotateCw,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { HOME, basename, dirname, list, trash, uniqueName, write } from "../../os/fs";
 import { useOS } from "../../os/store";
 import { FilePicker } from "../../shell/FilePicker";
 import { HeaderSlot } from "../../shell/chrome";
+import { HeaderButton, MainMenu, StatusPage, toast, type ShortcutGroup } from "../../shell/adw";
+import { undo, undoable } from "../files/undo";
 import type { AppProps } from "../registry";
-import { MainMenu, type ShortcutGroup } from "../../shell/adw";
+import { Properties } from "./properties";
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 20;
 type View = { zoom: number | "fit"; x: number; y: number; rotation: number };
 const FIT: View = { zoom: "fit", x: 0, y: 0, rotation: 0 };
+const PICTURES = `${HOME}/Pictures`;
+/** Larger drops would not fit the VFS's localStorage quota. */
+const MAX_DROP_BYTES = 2_000_000;
 
 const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "General",
+    shortcuts: [
+      ["Ctrl+O", "Open image"],
+      ["Alt+Enter", "Image properties"],
+      ["Ctrl+C", "Copy"],
+      ["Delete", "Move to trash"],
+      ["Ctrl+F8", "Set as background"],
+    ],
+  },
   {
     title: "Navigation",
     shortcuts: [
       ["←", "Previous image"],
       ["→", "Next image"],
+      ["Home", "First image"],
+      ["End", "Last image"],
     ],
   },
   {
     title: "View",
     shortcuts: [
-      ["+", "Zoom in"],
-      ["-", "Zoom out"],
-      ["0", "Best fit"],
+      ["Ctrl++", "Zoom in"],
+      ["Ctrl+-", "Zoom out"],
+      ["Ctrl+0", "Best fit"],
       ["1", "Original size"],
       ["R", "Rotate clockwise"],
+      ["Shift+R", "Rotate counterclockwise"],
     ],
   },
 ];
+
+const osd = "grid size-10 place-items-center rounded-full bg-black/60 text-white backdrop-blur hover:bg-black/75";
 
 export default function ImageViewer({ windowId, filePath }: AppProps) {
   const fs = useOS((state) => state.fs);
   const [path, setPath] = useState(filePath ?? null);
   const [view, setView] = useState<View>(FIT);
   const [natural, setNatural] = useState({ w: 1, h: 1 });
-  const [picking, setPicking] = useState(!filePath);
+  const [picking, setPicking] = useState(false);
+  const [showProperties, setShowProperties] = useState(false);
+  const [controls, setControls] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    root.current?.focus();
-  }, []);
+  const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const node = path ? fs[path] : undefined;
   const siblings = path
     ? list(fs, dirname(path))
         .map((name) => `${dirname(path)}/${name}`)
         .filter((p) => fs[p]?.mime?.startsWith("image/"))
     : [];
+  const position = path ? siblings.indexOf(path) : -1;
 
+  useEffect(() => {
+    root.current?.focus();
+  }, []);
   useEffect(() => {
     if (filePath) setPath(filePath);
   }, [filePath]);
@@ -59,12 +97,26 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
     setView(FIT);
   }, [path]);
   useEffect(() => {
-    useOS.getState().patchWindow(windowId, { title: path ? basename(path) : "Image Viewer" });
-  }, [path, windowId]);
+    useOS.getState().patchWindow(windowId, { title: path && node ? basename(path) : "Image Viewer" });
+  }, [path, node, windowId]);
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  // Back to the image (and its keyboard shortcuts) once the file chooser closes.
+  useEffect(() => {
+    if (!picking) root.current?.focus();
+  }, [picking]);
+
+  /** Loupe's on-screen controls show while the pointer moves and fade out after a moment. */
+  const reveal = () => {
+    setControls(true);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setControls(false), 2000);
+  };
 
   const fitZoom = () => {
     const box = stage.current?.getBoundingClientRect();
-    return box ? Math.min(box.width / natural.w, box.height / natural.h, 1) : 1;
+    const sideways = Math.abs(view.rotation / 90) % 2 === 1;
+    const [w, h] = sideways ? [natural.h, natural.w] : [natural.w, natural.h];
+    return box ? Math.min(box.width / w, box.height / h, 1) : 1;
   };
   const zoom = view.zoom === "fit" ? fitZoom() : view.zoom;
   /** Zooms by `factor`, keeping the point under the cursor (relative to the stage center) fixed. */
@@ -75,17 +127,18 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
       const ratio = to / from;
       return { ...current, zoom: to, x: at.x - (at.x - current.x) * ratio, y: at.y - (at.y - current.y) * ratio };
     });
+  const rotate = (degrees: number) => setView((current) => ({ ...current, rotation: current.rotation + degrees }));
   const cursor = (e: React.MouseEvent) => {
     const box = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - box.left - box.width / 2, y: e.clientY - box.top - box.height / 2 };
   };
-  const step = (delta: number) => {
-    const next = siblings[(siblings.indexOf(path ?? "") + delta + siblings.length) % siblings.length];
+  const go = (index: number) => {
+    const next = siblings[(index + siblings.length) % siblings.length];
     if (next) setPath(next);
   };
 
   function pan(event: React.PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
     const el = event.currentTarget;
     const start = { x: event.clientX - view.x, y: event.clientY - view.y };
     el.setPointerCapture(event.pointerId);
@@ -95,59 +148,144 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
     };
   }
 
-  function onKeyDown(event: React.KeyboardEvent) {
-    const keys: Record<string, () => void> = {
-      ArrowLeft: () => step(-1),
-      ArrowRight: () => step(1),
-      "+": () => zoomBy(1.25),
-      "=": () => zoomBy(1.25),
-      "-": () => zoomBy(0.8),
-      "0": () => setView(FIT),
-      "1": () => setView({ ...view, zoom: 1, x: 0, y: 0 }),
-      r: () => setView({ ...view, rotation: view.rotation + 90 }),
-    };
-    keys[event.key]?.();
+  const moveToTrash = () => {
+    if (!path || !node) return;
+    const name = basename(path);
+    const next = siblings.length > 1 ? siblings[(position + 1) % siblings.length]! : null;
+    if (!undoable(() => useOS.getState().updateFs((current) => trash(current, path)))) return;
+    setPath(next);
+    toast(windowId, `“${name}” moved to trash`, {
+      label: "Undo",
+      run: () => {
+        if (undo()) setPath(path);
+        root.current?.focus();
+      },
+    });
+  };
+
+  const setAsBackground = () => {
+    if (!node?.content) return;
+    useOS.getState().setSetting("wallpaper", node.content);
+    toast(windowId, "Set as background");
+  };
+
+  const copy = () => {
+    if (!path) return;
+    useOS.getState().setClipboard({ paths: [path], cut: false });
+    toast(windowId, "Image copied to clipboard");
+  };
+
+  const showInFolder = () => path && useOS.getState().openApp("files", { filePath: dirname(path), newWindow: true });
+
+  async function dropFiles(files: FileList) {
+    const images = [...files].filter((file) => file.type.startsWith("image/"));
+    if (!images.length) return toast(windowId, "Only image files can be opened");
+    let first: string | null = null;
+    for (const file of images) {
+      if (file.size > MAX_DROP_BYTES) {
+        toast(windowId, `“${file.name}” is too large to copy (2 MB at most)`);
+        continue;
+      }
+      const url = await new Promise<string>((done) => {
+        const reader = new FileReader();
+        reader.onload = () => done(String(reader.result));
+        reader.readAsDataURL(file);
+      });
+      const target = `${PICTURES}/${uniqueName(useOS.getState().fs, PICTURES, file.name)}`;
+      useOS.getState().updateFs((current) => write(current, target, url));
+      first ??= target;
+    }
+    if (first) setPath(first);
   }
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (picking || (event.target as HTMLElement).closest("input, select, [role=alertdialog]")) return;
+    const ctrl = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    const actions: [boolean, () => void][] = [
+      [ctrl && key === "o", () => setPicking(true)],
+      [event.altKey && key === "enter", () => setShowProperties((shown) => !shown)],
+      [ctrl && key === "c", copy],
+      [event.key === "Delete", moveToTrash],
+      [ctrl && event.key === "F8", setAsBackground],
+      [event.key === "ArrowLeft" || event.key === "PageUp", () => go(position - 1)],
+      [event.key === "ArrowRight" || event.key === "PageDown", () => go(position + 1)],
+      [event.key === "Home", () => go(0)],
+      [event.key === "End", () => go(siblings.length - 1)],
+      [["+", "="].includes(event.key), () => zoomBy(1.25)],
+      [event.key === "-", () => zoomBy(0.8)],
+      [ctrl && event.key === "0", () => setView({ ...FIT, rotation: view.rotation })],
+      [!ctrl && event.key === "1", () => setView({ ...view, zoom: 1, x: 0, y: 0 })],
+      [key === "r" && (ctrl || !event.altKey), () => rotate(event.shiftKey ? -90 : 90)],
+    ];
+    const action = actions.find(([matches]) => matches);
+    if (!action) return;
+    event.preventDefault();
+    action[1]();
+  }
+
+  const hasImage = Boolean(path && node?.content);
 
   return (
     <div
       ref={root}
-      className="relative flex h-full flex-col bg-[#1e1e1e] text-white outline-none"
+      className="relative flex h-full bg-window text-fg outline-none"
       tabIndex={0}
       onKeyDown={onKeyDown}
+      onDragOver={(event) => {
+        if (![...event.dataTransfer.types].includes("Files")) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node) && setDropping(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDropping(false);
+        void dropFiles(event.dataTransfer.files);
+      }}
     >
-      <HeaderSlot windowId={windowId}>
-        <button className="btn btn-flat" aria-label="Open" onClick={() => setPicking(true)}>
-          <FolderOpen className="size-4" />
-        </button>
-      </HeaderSlot>
       <HeaderSlot windowId={windowId} side="end">
-        <button
-          className="btn btn-flat"
-          aria-label="Rotate Left"
-          onClick={() => setView({ ...view, rotation: view.rotation - 90 })}
+        {/* Always rendered so it keeps its place before the ☰ button. */}
+        <HeaderButton
+          label="Image Properties"
+          active={showProperties && hasImage}
+          disabled={!hasImage}
+          onClick={() => setShowProperties((shown) => !shown)}
         >
-          <RotateCcw className="size-4" />
-        </button>
-        <button
-          className="btn btn-flat"
-          aria-label="Rotate Right"
-          onClick={() => setView({ ...view, rotation: view.rotation + 90 })}
-        >
-          <RotateCw className="size-4" />
-        </button>
+          <Info />
+        </HeaderButton>
       </HeaderSlot>
-      <MainMenu windowId={windowId} appId="image-viewer" shortcuts={SHORTCUTS} />
+      <MainMenu
+        windowId={windowId}
+        appId="image-viewer"
+        shortcuts={SHORTCUTS}
+        items={[
+          { label: "Open…", shortcut: "Ctrl+O", action: () => setPicking(true) },
+          { label: "New Window", action: () => useOS.getState().openApp("image-viewer", { newWindow: true }) },
+          "separator",
+          { label: "Show in Folder", disabled: !hasImage, action: showInFolder },
+          { label: "Copy", shortcut: "Ctrl+C", disabled: !hasImage, action: copy },
+          { label: "Set as Background…", shortcut: "Ctrl+F8", disabled: !hasImage, action: setAsBackground },
+          { label: "Move to Trash", shortcut: "Delete", disabled: !hasImage, action: moveToTrash },
+        ]}
+      />
+
       <div
         ref={stage}
-        className="relative min-h-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
-        onPointerDown={pan}
-        onWheel={(e) => zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, cursor(e))}
-        onDoubleClick={() => setView(view.zoom === "fit" ? { ...view, zoom: 1 } : FIT)}
+        className={`relative min-w-0 flex-1 overflow-hidden ${hasImage ? "cursor-grab active:cursor-grabbing" : ""}`}
+        onPointerDown={hasImage ? pan : undefined}
+        onPointerMove={hasImage ? reveal : undefined}
+        onPointerLeave={() => setControls(false)}
+        onWheel={(e) => hasImage && zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, cursor(e))}
+        onDoubleClick={(e) =>
+          hasImage &&
+          !(e.target as HTMLElement).closest("button") &&
+          setView(view.zoom === "fit" ? { ...view, zoom: 1 } : FIT)
+        }
       >
-        {node?.content ? (
+        {hasImage ? (
           <img
-            src={node.content}
+            src={node!.content}
             alt={basename(path!)}
             draggable={false}
             onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 })}
@@ -159,47 +297,79 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
             }}
           />
         ) : (
-          <p className="grid h-full place-items-center text-white/50">
-            {path ? "Could not load image" : "No image open"}
-          </p>
-        )}
-        {siblings.length > 1 &&
-          (["left", "right"] as const).map((side) => (
-            <button
-              key={side}
-              aria-label={side === "left" ? "Previous Image" : "Next Image"}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() => step(side === "left" ? -1 : 1)}
-              className={`absolute top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full bg-black/50 hover:bg-black/70 ${side === "left" ? "left-3" : "right-3"}`}
-            >
-              {side === "left" ? <ChevronLeft /> : <ChevronRight />}
+          <StatusPage
+            icon={<ImageIcon />}
+            title={path ? "Could Not Load Image" : "View Images"}
+            description={path ? "The file no longer exists" : "Drag and drop images here"}
+          >
+            <button className="btn btn-accent !h-10 !rounded-full px-6 font-bold" onClick={() => setPicking(true)}>
+              <FolderOpen className="mr-2 inline size-4" />
+              Open Files…
             </button>
-          ))}
+          </StatusPage>
+        )}
+
+        {hasImage && (
+          <div
+            className={`transition-opacity duration-200 ${controls ? "opacity-100" : "pointer-events-none opacity-0"}`}
+          >
+            {siblings.length > 1 &&
+              (["left", "right"] as const).map((side) => (
+                <button
+                  key={side}
+                  aria-label={side === "left" ? "Previous Image" : "Next Image"}
+                  title={side === "left" ? "Previous Image" : "Next Image"}
+                  onClick={() => go(position + (side === "left" ? -1 : 1))}
+                  className={`absolute top-1/2 -translate-y-1/2 ${osd} ${side === "left" ? "left-3" : "right-3"}`}
+                >
+                  {side === "left" ? <ChevronLeft className="size-5" /> : <ChevronRight className="size-5" />}
+                </button>
+              ))}
+            <div className="absolute bottom-4 left-4 flex gap-2">
+              <button aria-label="Rotate Left" title="Rotate Left" className={osd} onClick={() => rotate(-90)}>
+                <RotateCcw className="size-4" />
+              </button>
+              <button aria-label="Rotate Right" title="Rotate Right" className={osd} onClick={() => rotate(90)}>
+                <RotateCw className="size-4" />
+              </button>
+            </div>
+            <div className="absolute bottom-4 right-4 flex items-center gap-2">
+              <button aria-label="Zoom Out" title="Zoom Out" className={osd} onClick={() => zoomBy(0.8)}>
+                <ZoomOut className="size-4" />
+              </button>
+              <button
+                aria-label={view.zoom === "fit" ? "Original Size" : "Best Fit"}
+                title={view.zoom === "fit" ? "Original Size" : "Best Fit"}
+                className={`${osd} !w-auto px-3 text-sm font-bold tabular-nums`}
+                onClick={() =>
+                  setView(view.zoom === "fit" ? { ...view, zoom: 1, x: 0, y: 0 } : { ...FIT, rotation: view.rotation })
+                }
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button aria-label="Zoom In" title="Zoom In" className={osd} onClick={() => zoomBy(1.25)}>
+                <ZoomIn className="size-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {dropping && (
+          <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-accent/10 text-lg font-bold">
+            Drop to open
+          </div>
+        )}
       </div>
-      <footer className="flex items-center justify-center gap-1 bg-black/40 p-1.5 text-sm">
-        <button className="btn btn-flat text-white" aria-label="Zoom Out" onClick={() => zoomBy(0.8)}>
-          <ZoomOut className="size-4" />
-        </button>
-        <span className="w-14 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-        <button className="btn btn-flat text-white" aria-label="Zoom In" onClick={() => zoomBy(1.25)}>
-          <ZoomIn className="size-4" />
-        </button>
-        <button
-          className="btn btn-flat text-white"
-          aria-label="Best Fit"
-          onClick={() => setView({ ...FIT, rotation: view.rotation })}
-        >
-          <Maximize className="size-4" />
-        </button>
-        <button className="btn btn-flat text-white" onClick={() => setView({ ...view, zoom: 1, x: 0, y: 0 })}>
-          1:1
-        </button>
-      </footer>
+
+      {showProperties && hasImage && (
+        <Properties path={path!} node={node!} size={natural} onShowInFolder={showInFolder} />
+      )}
+
       {picking && (
         <FilePicker
           mode="open"
           title="Open Image"
-          initialDir={path ? dirname(path) : `${HOME}/Pictures`}
+          initialDir={path ? dirname(path) : PICTURES}
           accept={(mime) => mime.startsWith("image/")}
           onCancel={() => setPicking(false)}
           onPick={(picked) => {

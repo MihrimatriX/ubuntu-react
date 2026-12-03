@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { APPS } from "../apps/registry";
+import { DEFAULT_BOOKMARKS, type Bookmark } from "../apps/firefox/url";
 import type { AngleUnit, Base } from "../lib/calc";
 import type { DockPosition } from "../lib/snap";
 import { FsError, type Fs } from "./fs";
@@ -98,6 +99,11 @@ export type Settings = {
   calcAngle: AngleUnit;
   calcBase: Base;
   calcWordSize: 8 | 16 | 32 | 64;
+  /** Firefox's bookmarks toolbar. */
+  firefoxBookmarks: Bookmark[];
+  /** Mines: best times (seconds, fastest first) per "rows×cols×mines", and right-click question marks. */
+  minesScores: Record<string, number[]>;
+  minesQuestions: boolean;
 };
 
 /** A Clocks alarm. `days` are 0 (Sunday) … 6; empty means "once". */
@@ -151,6 +157,9 @@ const defaultSettings = (): Settings => ({
   calcAngle: "degrees",
   calcBase: 10,
   calcWordSize: 64,
+  firefoxBookmarks: DEFAULT_BOOKMARKS,
+  minesScores: {},
+  minesQuestions: true,
 });
 
 export type Note = {

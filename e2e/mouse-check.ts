@@ -1,10 +1,11 @@
 import { chromium } from "playwright-core";
+import { launchOptions } from "./browser";
 // Mouse regression check (dev server up): desktop icon selection/drag, then title bar click/drag/double-click.
 const check = (ok: unknown, msg: string) => {
   if (!ok) throw new Error(`✗ ${msg}`);
   console.log(`✓ ${msg}`);
 };
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch(launchOptions);
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 await page.goto(process.env.URL ?? "http://localhost:5173");
 await page

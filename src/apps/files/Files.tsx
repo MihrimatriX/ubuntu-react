@@ -22,7 +22,7 @@ import { createIn, openPath, pasteInto } from "../../os/launch";
 import { tryFs, useOS, type MenuItem } from "../../os/store";
 import { QUOTA_CHARS } from "../../os/storage";
 import { MainMenu, PrefGroup, PrefRow, StatusPage, toast, type ShortcutGroup } from "../../shell/adw";
-import { Dialog, HeaderSlot, TabStrip } from "../../shell/chrome";
+import { Dialog, HeaderSlot, reorder, TabStrip } from "../../shell/chrome";
 import type { AppProps } from "../registry";
 import {
   entriesFor,
@@ -130,6 +130,7 @@ export default function Files({ windowId, filePath }: AppProps) {
         onSelect={setActive}
         onClose={closeTab}
         onAdd={() => newTab(tabs[activeIndex]!.location)}
+        onMove={(id, to) => setTabs((all) => reorder(all, id, to))}
         className="shrink-0 border-b border-line bg-header px-1.5 py-1"
       />
     ) : null;

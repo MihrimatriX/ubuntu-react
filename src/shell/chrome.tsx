@@ -177,6 +177,8 @@ type TabProps<T> = {
   onSelect: (id: number) => void;
   onClose: (id: number) => void;
   onAdd?: () => void;
+  /** Enables drag-and-drop reordering: called with the dragged tab and the index it was dropped at. */
+  onMove?: (id: number, toIndex: number) => void;
   className?: string;
 };
 
@@ -188,20 +190,35 @@ export function TabStrip<T extends { id: number }>({
   onSelect,
   onClose,
   onAdd,
+  onMove,
   className = "",
 }: TabProps<T>) {
+  const [dragging, setDragging] = useState<number | null>(null);
   return (
     <div role="tablist" className={`flex min-w-0 items-center gap-1 ${className}`}>
-      {tabs.map((tab) => (
+      {tabs.map((tab, index) => (
         <div
           key={tab.id}
           role="tab"
           aria-selected={tab.id === active}
           tabIndex={0}
+          draggable={Boolean(onMove)}
+          onDragStart={(e) => {
+            e.dataTransfer.setData("application/x-tab", String(tab.id));
+            e.dataTransfer.effectAllowed = "move";
+            setDragging(tab.id);
+          }}
+          onDragEnd={() => setDragging(null)}
+          onDragOver={(e) => {
+            if (dragging === null || dragging === tab.id) return;
+            e.preventDefault();
+            onMove?.(dragging, index);
+          }}
+          onDrop={(e) => e.preventDefault()}
           onClick={() => onSelect(tab.id)}
           onKeyDown={(e) => e.key === "Enter" && onSelect(tab.id)}
           onAuxClick={(e) => e.button === 1 && onClose(tab.id)}
-          className={`flex h-8 min-w-0 max-w-56 flex-1 items-center gap-2 rounded-md px-2 text-sm ${tab.id === active ? "bg-view font-bold shadow-sm" : "hover:bg-hover"}`}
+          className={`flex h-8 min-w-0 max-w-56 flex-1 items-center gap-2 rounded-md px-2 text-sm ${tab.id === active ? "bg-view font-bold shadow-sm" : "hover:bg-hover"} ${dragging === tab.id ? "opacity-60" : ""}`}
         >
           {icon?.(tab)}
           <span className="flex-1 truncate text-center">{title(tab)}</span>
@@ -224,4 +241,13 @@ export function TabStrip<T extends { id: number }>({
       )}
     </div>
   );
+}
+
+/** `list` with the item `id` moved to `toIndex` (for TabStrip's onMove). */
+export function reorder<T extends { id: number }>(list: T[], id: number, toIndex: number): T[] {
+  const from = list.findIndex((item) => item.id === id);
+  if (from < 0 || from === toIndex) return list;
+  const next = [...list];
+  next.splice(toIndex, 0, ...next.splice(from, 1));
+  return next;
 }

@@ -1,181 +1,177 @@
-// System Monitor: Processes are derived from real open windows (+ a few fixed system daemons) and
-// "End Process" really closes the window; Resources plots CPU/RAM as a bounded random walk sampled
-// every second; File Systems reports actual VFS storage use.
-import { useEffect, useMemo, useState } from "react";
-import { appById } from "../registry";
-import { usage } from "../../os/fs";
+// GNOME System Monitor 46: Processes, Resources and File Systems in an AdwViewSwitcher. One sampler here
+// ticks every second and feeds both the process table and the history graphs (see model.ts for where each
+// number comes from).
+import { useEffect, useRef, useState } from "react";
+import { Cpu, HardDrive, List, Search } from "lucide-react";
 import { useOS } from "../../os/store";
-import { QUOTA_CHARS } from "../../os/storage";
-import { HeaderSlot, Segmented } from "../../shell/chrome";
+import { HeaderButton, MainMenu, ViewSwitcher, type ShortcutGroup } from "../../shell/adw";
+import { HeaderSlot } from "../../shell/chrome";
 import type { AppProps } from "../registry";
-import { MainMenu } from "../../shell/adw";
+import { bytesReceived, DAEMONS, pidOf, SAMPLES, walkStep, type ProcState, type ViewFilter } from "./model";
+import { Processes } from "./processes";
+import { Resources, type History } from "./resources";
+import { FileSystems } from "./filesystems";
 
-const SAMPLES = 60;
-const SYSTEM = [
-  { name: "systemd", pid: 1, memory: 12.4 },
-  { name: "gnome-shell", pid: 1987, memory: 312.6 },
-  { name: "Xwayland", pid: 2044, memory: 64.1 },
-  { name: "pipewire", pid: 2103, memory: 18.9 },
-  { name: "nautilus-desktop", pid: 2210, memory: 41.7 },
+export { walkStep };
+
+type Tab = "processes" | "resources" | "filesystems";
+const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
+  { id: "processes", label: "Processes", icon: <List /> },
+  { id: "resources", label: "Resources", icon: <Cpu /> },
+  { id: "filesystems", label: "File Systems", icon: <HardDrive /> },
 ];
 
-/** Next value of a mean-reverting random walk clamped to [min, max]. */
-export function walkStep(value: number, min: number, max: number, random = Math.random): number {
-  const pull = ((min + max) / 2 - value) * 0.05;
-  return Math.min(max, Math.max(min, value + pull + (random() - 0.5) * (max - min) * 0.15));
-}
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Processes",
+    shortcuts: [
+      ["Ctrl+F", "Search processes"],
+      ["Ctrl+S", "Stop process"],
+      ["Ctrl+C", "Continue process"],
+      ["Ctrl+E", "End process"],
+      ["Ctrl+K", "Kill process"],
+      ["Alt+Enter", "Show process properties"],
+    ],
+  },
+  { title: "Tabs", shortcuts: TABS.map(({ label }, index) => [`Alt+${index + 1}`, `Go to ${label}`]) },
+];
 
-const pidOf = (id: string) => 3000 + [...id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 9000, 7);
+/** Busy daemons get a little CPU; most sit at 0 most of the time, as on a real idle desktop. */
+const DAEMON_CPU: Record<string, number> = { "gnome-shell": 9, Xwayland: 3, pipewire: 1.5, "tracker-miner-fs-3": 2 };
 
-function Chart({ series, color, label }: { series: number[]; color: string; label: string }) {
-  const points = series.map((value, index) => `${(index / (SAMPLES - 1)) * 600},${150 - value * 1.5}`).join(" ");
-  return (
-    <figure className="mb-6">
-      <figcaption className="mb-2 flex justify-between text-sm">
-        <b>{label}</b>
-        <span>{series.at(-1)?.toFixed(1)}%</span>
-      </figcaption>
-      <svg
-        viewBox="0 0 600 150"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label={`${label} history`}
-        className="h-36 w-full rounded-lg border border-line bg-view"
-      >
-        {[37.5, 75, 112.5].map((y) => (
-          <line key={y} x1="0" x2="600" y1={y} y2={y} stroke="var(--line)" />
-        ))}
-        <polygon points={`0,150 ${points} 600,150`} fill={color} fillOpacity="0.15" />
-        <polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-      </svg>
-    </figure>
-  );
-}
+/** A minute of made-up history so the graphs do not open on a flat line. */
+const warmUp = (start: number, min: number, max: number) => {
+  const series = [start];
+  while (series.length < SAMPLES) series.push(walkStep(series.at(-1)!, min, max));
+  return series;
+};
+const flat = (value: number) => Array.from({ length: SAMPLES }, () => value);
 
 export default function SystemMonitor({ windowId }: AppProps) {
-  const windows = useOS((state) => state.windows);
-  const fs = useOS((state) => state.fs);
-  const [tab, setTab] = useState<"processes" | "resources" | "filesystems">("processes");
-  const [cpu, setCpu] = useState(() => Array.from({ length: SAMPLES }, () => 12));
-  const [ram, setRam] = useState(() => Array.from({ length: SAMPLES }, () => 38));
-  const [selected, setSelected] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("processes");
+  const [filter, setFilter] = useState<ViewFilter>("mine");
+  const [searching, setSearching] = useState(false);
+  const cores = Math.min(Math.max(navigator.hardwareConcurrency || 4, 1), 16);
+  const [history, setHistory] = useState<History>(() => ({
+    cpu: Array.from({ length: cores }, () => warmUp(6, 1, 18)),
+    memory: warmUp(32, 30, 34),
+    swap: warmUp(0.4, 0.2, 0.8),
+    received: flat(0),
+    sent: flat(0),
+    totalReceived: bytesReceived(),
+    totalSent: 0,
+  }));
+  const [procState, setProcState] = useState<ProcState>(() => ({
+    cpu: new Map(),
+    stopped: new Set(),
+    nice: new Map(),
+    killed: new Set(),
+  }));
+  const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      const load = useOS.getState().windows.length * 4;
-      setCpu((series) => [...series.slice(1), walkStep(series.at(-1)!, 2 + load / 2, 30 + load)]);
-      setRam((series) => [...series.slice(1), walkStep(series.at(-1)!, 30 + load / 2, 45 + load)]);
-    }, 1000);
-    return () => clearInterval(timer);
+    let last = performance.now();
+    let lastReceived = bytesReceived();
+    const tick = () => {
+      // Main-thread lag beyond the 1 s period: a real (if rough) sign of how busy the page is.
+      const now = performance.now();
+      const lag = Math.max(0, now - last - 1000);
+      last = now;
+      const windows = useOS.getState().windows;
+      const load = windows.length * 3 + Math.min(40, lag / 10);
+      const received = bytesReceived();
+      const receivedNow = Math.max(0, received - lastReceived);
+      lastReceived = received;
+      // A request is a few hundred bytes of headers; a little background chatter keeps Sending alive.
+      const sentNow = receivedNow ? 400 + receivedNow * 0.02 : Math.random() < 0.3 ? 120 + Math.random() * 300 : 0;
+      setHistory((current) => ({
+        cpu: current.cpu.map((series) => [...series.slice(1), walkStep(series.at(-1)!, 1 + load / 3, 18 + load)]),
+        memory: [
+          ...current.memory.slice(1),
+          walkStep(current.memory.at(-1)!, 28 + windows.length, 34 + windows.length * 2),
+        ],
+        swap: [...current.swap.slice(1), walkStep(current.swap.at(-1)!, 0.2, 0.8)],
+        received: [...current.received.slice(1), receivedNow],
+        sent: [...current.sent.slice(1), sentNow],
+        totalReceived: received,
+        totalSent: current.totalSent + sentNow,
+      }));
+      setProcState((current) => {
+        const cpu = new Map<number, number>();
+        for (const win of windows) {
+          const pid = pidOf(win.id);
+          cpu.set(pid, walkStep(current.cpu.get(pid) ?? 1, 0, win.appId === "firefox" ? 12 : 5));
+        }
+        for (const daemon of DAEMONS) {
+          const max = DAEMON_CPU[daemon.name] ?? 0.4;
+          cpu.set(
+            daemon.pid,
+            Math.random() < (DAEMON_CPU[daemon.name] ? 0.9 : 0.15)
+              ? walkStep(current.cpu.get(daemon.pid) ?? 0, 0, max)
+              : 0,
+          );
+        }
+        return { ...current, cpu };
+      });
+    };
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
   }, []);
 
-  const processes = [
-    ...windows.map((win) => ({
-      id: win.id,
-      name: appById(win.appId)?.name ?? win.appId,
-      pid: pidOf(win.id),
-      cpu: (cpu.at(-1)! / Math.max(windows.length, 1)) * 0.6,
-      memory: 80 + (pidOf(win.id) % 220),
-    })),
-    ...SYSTEM.map((proc) => ({ id: "", ...proc, cpu: cpu.at(-1)! * 0.08 })),
-  ];
-  const vfsBytes = useMemo(() => JSON.stringify(fs).length, [fs]); // the 1s chart tick must not re-serialize the VFS
+  useEffect(() => {
+    root.current?.focus();
+  }, []);
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.altKey && /^[1-3]$/.test(event.key)) setTab(TABS[Number(event.key) - 1]!.id);
+    else if (event.ctrlKey && event.key.toLowerCase() === "f" && tab === "processes") setSearching(true);
+    else return;
+    event.preventDefault();
+  };
 
   return (
-    <div className="flex h-full flex-col bg-window">
-      <HeaderSlot windowId={windowId} side="center">
-        <Segmented
-          label="View"
-          value={tab}
-          options={{ processes: "Processes", resources: "Resources", filesystems: "File Systems" }}
-          onChange={setTab}
-        />
-      </HeaderSlot>
-      <MainMenu windowId={windowId} appId="system-monitor" />
+    <div
+      ref={root}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="relative flex h-full flex-col bg-window outline-none"
+    >
       {tab === "processes" && (
-        <>
-          <div className="min-h-0 flex-1 overflow-auto bg-view">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-view text-left text-xs text-fg-dim">
-                <tr>
-                  <th className="p-2">Process Name</th>
-                  <th>User</th>
-                  <th>% CPU</th>
-                  <th>ID</th>
-                  <th>Memory</th>
-                </tr>
-              </thead>
-              <tbody>
-                {processes.map((proc) => (
-                  <tr
-                    key={proc.pid}
-                    aria-selected={selected === proc.id && !!proc.id}
-                    onClick={() => setSelected(proc.id || null)}
-                    className={selected === proc.id && proc.id ? "bg-accent/20" : "hover:bg-hover"}
-                  >
-                    <td className="p-2">{proc.name}</td>
-                    <td>{proc.id ? "ubuntu" : "root"}</td>
-                    <td>{proc.cpu.toFixed(1)}</td>
-                    <td>{proc.pid}</td>
-                    <td>{proc.memory.toFixed(1)} MB</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <footer className="flex justify-end border-t border-line p-2">
-            <button
-              className="btn btn-danger"
-              disabled={!selected}
-              onClick={() => {
-                useOS.getState().closeWindow(selected!);
-                setSelected(null);
-              }}
-            >
-              End Process
-            </button>
-          </footer>
-        </>
+        <HeaderSlot windowId={windowId} side="start">
+          <HeaderButton label="Search" active={searching} onClick={() => setSearching(!searching)}>
+            <Search />
+          </HeaderButton>
+        </HeaderSlot>
       )}
-      {tab === "resources" && (
-        <div className="overflow-auto p-6">
-          <Chart series={cpu} color="#E95420" label={`CPU (${navigator.hardwareConcurrency || 4} cores)`} />
-          <Chart series={ram} color="#7764D8" label="Memory and Swap" />
-        </div>
+      <ViewSwitcher windowId={windowId} pages={TABS} value={tab} onChange={setTab} narrowBelow={720} />
+      <MainMenu
+        windowId={windowId}
+        appId="system-monitor"
+        shortcuts={SHORTCUTS}
+        items={(
+          [
+            ["active", "Active Processes"],
+            ["all", "All Processes"],
+            ["mine", "My Processes"],
+          ] as const
+        ).map(([id, label]) => ({
+          label,
+          checked: filter === id,
+          disabled: tab !== "processes",
+          action: () => setFilter(id),
+        }))}
+      />
+      {tab === "processes" && (
+        <Processes
+          filter={filter}
+          searching={searching}
+          setSearching={setSearching}
+          procState={procState}
+          setProcState={setProcState}
+        />
       )}
-      {tab === "filesystems" && (
-        <div className="p-6">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-fg-dim">
-              <tr>
-                <th className="pb-2">Device</th>
-                <th>Directory</th>
-                <th>Type</th>
-                <th>Used</th>
-                <th className="w-1/3">Usage</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>/dev/vfs0</td>
-                <td>/</td>
-                <td>localStorage</td>
-                <td>
-                  {(vfsBytes / 1024).toFixed(1)} kB ({(usage(fs) / 1024).toFixed(1)} kB files)
-                </td>
-                <td>
-                  <div className="h-2 rounded-full bg-hover">
-                    <div
-                      className="h-2 rounded-full bg-accent"
-                      style={{ width: `${Math.min(100, (vfsBytes / QUOTA_CHARS) * 100)}%` }}
-                    />
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      )}
+      {tab === "resources" && <Resources history={history} />}
+      {tab === "filesystems" && <FileSystems />}
     </div>
   );
 }

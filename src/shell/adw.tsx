@@ -38,6 +38,56 @@ export function HeaderButton({
   );
 }
 
+/* ---------- View switcher ---------- */
+
+/**
+ * AdwViewSwitcher in the header bar's center: icon + label per page. Below `narrowBelow` px of window
+ * width it switches to the narrow layout (icon above a small label), as libadwaita does.
+ */
+export function ViewSwitcher<T extends string>({
+  windowId,
+  pages,
+  value,
+  onChange,
+  narrowBelow = 0,
+}: {
+  windowId: string;
+  pages: { id: T; label: string; icon: ReactNode }[];
+  value: T;
+  onChange: (id: T) => void;
+  narrowBelow?: number;
+}) {
+  const [narrow, setNarrow] = useState(false);
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const frame = nav.current?.closest("[data-window]");
+    if (!frame || !narrowBelow || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < narrowBelow));
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [narrowBelow]);
+  return (
+    <HeaderSlot windowId={windowId} side="center">
+      <nav ref={nav} role="tablist" aria-label="Sections" className="flex gap-1">
+        {pages.map(({ id, label, icon }) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={value === id}
+            onClick={() => onChange(id)}
+            className={`flex items-center rounded-md font-bold [&>svg]:size-4 ${
+              narrow ? "h-10 flex-col justify-center gap-0.5 px-2.5 text-[11px]" : "h-8 gap-2 px-3 text-sm"
+            } ${value === id ? "bg-hover" : "hover:bg-hover/60"}`}
+          >
+            {icon}
+            {label}
+          </button>
+        ))}
+      </nav>
+    </HeaderSlot>
+  );
+}
+
 /* ---------- Main Menu, About, Keyboard Shortcuts ---------- */
 
 export type ShortcutGroup = { title: string; shortcuts: [keys: string, label: string][] };
@@ -60,8 +110,11 @@ export function MainMenu({
   appId: string;
   items?: MenuItem[];
   shortcuts?: ShortcutGroup[];
-  /** "sidebar" puts the button in the sidebar's header, as Settings and Files do in GNOME 46. */
-  side?: "end" | "sidebar";
+  /**
+   * "sidebar" puts the button in the sidebar's header, as Settings and Files do in GNOME 46; "inline" renders
+   * it where the component is placed (Firefox keeps its ☰ in its own toolbar).
+   */
+  side?: "end" | "sidebar" | "inline";
 }) {
   const app = appById(appId)!;
   const button = useRef<HTMLButtonElement>(null);
@@ -92,19 +145,26 @@ export function MainMenu({
     return () => removeEventListener("keydown", onKeyDown, true);
   }, [windowId, shortcuts]);
 
+  const trigger = (
+    <button
+      ref={button}
+      aria-label="Main Menu"
+      title="Main Menu"
+      className={`btn btn-flat ${side === "sidebar" ? "ml-auto" : ""}`}
+      onClick={open}
+    >
+      <MenuIcon className="size-4" />
+    </button>
+  );
   return (
     <>
-      <HeaderSlot windowId={windowId} side={side}>
-        <button
-          ref={button}
-          aria-label="Main Menu"
-          title="Main Menu"
-          className={`btn btn-flat ${side === "sidebar" ? "ml-auto" : ""}`}
-          onClick={open}
-        >
-          <MenuIcon className="size-4" />
-        </button>
-      </HeaderSlot>
+      {side === "inline" ? (
+        trigger
+      ) : (
+        <HeaderSlot windowId={windowId} side={side}>
+          {trigger}
+        </HeaderSlot>
+      )}
       {sheet === "about" && <AboutDialog appId={appId} onClose={() => setSheet(null)} />}
       {sheet === "shortcuts" && shortcuts && <ShortcutsWindow groups={shortcuts} onClose={() => setSheet(null)} />}
     </>

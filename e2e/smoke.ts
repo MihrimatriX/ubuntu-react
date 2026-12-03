@@ -2,13 +2,14 @@
 // clicks through the shared helpers — pin/unpin (Dock menu + App Details), Bluetooth/Power Mode in Quick
 // Settings and Settings, Overview window scaling, autofocused inputs, the Dock trash icon, System Monitor.
 import { chromium } from "playwright-core";
+import { launchOptions } from "./browser";
 import { APPS } from "../src/apps/registry";
 
 const check = (ok: unknown, msg: string) => {
   if (!ok) throw new Error(`✗ ${msg}`);
   console.log(`✓ ${msg}`);
 };
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch(launchOptions);
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -70,12 +71,12 @@ try {
   await openApp("Settings");
   await page.getByRole("button", { name: "Ubuntu Desktop" }).click();
   await page.getByLabel("Show Trash in the Dock").click();
+  // Bundled icon URLs are content-hashed, so compare against the empty icon instead of matching a file name.
+  const dockTrash = page.getByLabel("Trash", { exact: true }).last().locator("img");
+  const emptyIcon = await dockTrash.getAttribute("src");
   await page.locator('[data-desktop-path="/home/ubuntu/Desktop/Welcome.txt"]').click({ button: "right" });
   await menuItem("Move to Trash");
-  check(
-    (await page.getByLabel("Trash", { exact: true }).last().locator("img").getAttribute("src"))?.includes("trash-full"),
-    "Dock trash turns full",
-  );
+  check((await dockTrash.getAttribute("src")) !== emptyIcon, "Dock trash turns full");
   await page.getByRole("button", { name: "Bluetooth", exact: true }).click();
   await page.getByRole("button", { name: "Connect" }).first().click();
   check((await settings()).btConnected.length === 1, "Settings › Bluetooth connects a device");
@@ -87,7 +88,7 @@ try {
 
   await openApp("System Monitor");
   await page.getByRole("tab", { name: "File Systems" }).click();
-  check(await page.getByText(/kB files/).isVisible(), "System Monitor reports VFS usage");
+  check(await page.getByRole("meter", { name: "/ usage" }).isVisible(), "System Monitor reports VFS usage");
 
   for (const app of APPS) await openApp(app.name);
   const open = await page

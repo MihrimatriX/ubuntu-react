@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AlarmClock, Globe, Hourglass, Plus, Timer as StopwatchIcon } from "lucide-react";
 import { HeaderSlot } from "../../shell/chrome";
-import { HeaderButton, MainMenu, type ShortcutGroup } from "../../shell/adw";
+import { HeaderButton, MainMenu, ViewSwitcher, type ShortcutGroup } from "../../shell/adw";
 import type { AppProps } from "../registry";
 import { stopwatch, useStopwatch } from "./model";
 import { World } from "./world";
@@ -54,16 +54,6 @@ export default function Clocks({ windowId }: AppProps) {
     root.current?.focus();
   }, []);
 
-  // AdwViewSwitcher's narrow layout (icon above a small label) when the labels would not fit beside the menu.
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const element = root.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry!.contentRect.width < 700));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
   const go = (next: PageId) => {
     setAdding(false);
     setPage(next);
@@ -100,24 +90,13 @@ export default function Clocks({ windowId }: AppProps) {
           </HeaderButton>
         </HeaderSlot>
       )}
-      <HeaderSlot windowId={windowId} side="center">
-        <nav role="tablist" aria-label="Sections" className="flex gap-1">
-          {ORDER.map((id) => (
-            <button
-              key={id}
-              role="tab"
-              aria-selected={page === id}
-              onClick={() => go(id)}
-              className={`flex items-center rounded-md font-bold [&>svg]:size-4 ${
-                narrow ? "h-10 flex-col justify-center gap-0.5 px-2.5 text-[11px]" : "h-8 gap-2 px-3 text-sm"
-              } ${page === id ? "bg-hover" : "hover:bg-hover/60"}`}
-            >
-              {PAGES[id].icon}
-              {PAGES[id].label}
-            </button>
-          ))}
-        </nav>
-      </HeaderSlot>
+      <ViewSwitcher
+        windowId={windowId}
+        pages={ORDER.map((id) => ({ id, label: PAGES[id].label, icon: PAGES[id].icon }))}
+        value={page}
+        onChange={go}
+        narrowBelow={700}
+      />
       <MainMenu windowId={windowId} appId="clocks" shortcuts={SHORTCUTS} />
       {/* Not positioned, so the pages' dialogs cover the whole window instead of scrolling with the list. */}
       <div className="min-h-0 flex-1 overflow-y-auto">

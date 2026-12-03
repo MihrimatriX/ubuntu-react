@@ -10,11 +10,14 @@ Canlı demo: <https://mihrimatrix.github.io/ubuntu-react/> (giriş ekranında he
 
 ![Terminal ve Files ile Etkinlikler görünümü](screenshots/overview.jpg)
 
-|                                                                                                          |                                                                                                                         |
-| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| ![Files](screenshots/files.jpg) **Files**: breadcrumb, arama, dikdörtgen seçim, sürükle-bırak            | ![neofetch çalıştıran Terminal](screenshots/terminal.jpg) **Terminal**: ortak dosya sistemi üzerinde bash benzeri kabuk |
-| ![Text Editor](screenshots/editor.jpg) **Text Editor**: sekmeli ve sözdizimi renklendirmeli CodeMirror 6 | ![Koyu temada Settings](screenshots/dark.jpg) **Settings**: 12 panel, koyu tema, duvar kâğıtları, dock seçenekleri      |
-| ![App Grid](screenshots/grid.jpg) Aramalı **App Grid**                                                   | ![Quick Settings](screenshots/quick.jpg) Alt menülü **Quick Settings**                                                  |
+|                                                                                                              |                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ![Files](screenshots/files.jpg) **Files**: breadcrumb, arama, dikdörtgen seçim, sürükle-bırak, geri alma     | ![neofetch çalıştıran Terminal](screenshots/terminal.jpg) **Terminal**: ortak dosya sistemi üzerinde bash benzeri kabuk, sekmeler, profil tercihleri |
+| ![Text Editor](screenshots/editor.jpg) **Text Editor**: sekmeli ve sözdizimi renklendirmeli CodeMirror 6     | ![Koyu temada Settings](screenshots/dark.jpg) **Settings**: libadwaita panelleri, koyu tema, duvar kâğıtları, dock seçenekleri                       |
+| ![Firefox](screenshots/firefox.jpg) **Firefox**: sekmeler, yer imleri, yakınlaştırma, gizli pencere          | ![Image Viewer](screenshots/viewer.jpg) **Image Viewer**: Loupe kontrolleri ve Image Properties paneli                                               |
+| ![System Monitor](screenshots/monitor.jpg) **System Monitor**: süreçler, kaynak grafikleri, dosya sistemleri | ![Calculator](screenshots/calculator.jpg) **Calculator**: Basic, Advanced, Financial ve Programming kipleri                                          |
+| ![Clocks](screenshots/clocks.jpg) **Clocks**: dünya saatleri, alarmlar, kronometre, zamanlayıcı              | ![Mines](screenshots/mines.jpg) **Mines**: GNOME Mines 40 kuralları, en iyi süreler                                                                  |
+| ![App Grid](screenshots/grid.jpg) Aramalı **App Grid**                                                       | ![Quick Settings](screenshots/quick.jpg) Alt menülü **Quick Settings**                                                                               |
 
 ## Hızlı başlangıç
 
@@ -60,11 +63,13 @@ bun run e2e:mouse    # masaüstü ikonu ve pencere başlık çubuğu fare kontro
 bun run shots        # her sahnenin ekran görüntüsünü e2e/shots/ içine kaydeder
 ```
 
-`e2e`, `e2e:mouse` ve `shots`, kurulu Google Chrome'u `playwright-core` ile sürer (tarayıcı indirmez).
+`e2e`, `e2e:mouse` ve `shots`, kurulu Google Chrome'u `playwright-core` ile sürer (tarayıcı indirmez). Chrome
+yoksa `CHROME=/yol/chromium` ile herhangi bir Chromium kullanılabilir.
 README görselleri de aynı betikten gelir:
 
 ```bash
-DIR=docs/screenshots EXT=jpg bun e2e/shot.ts overview files terminal editor dark grid quick
+DIR=docs/screenshots EXT=jpg bun e2e/shot.ts overview files terminal editor dark grid quick \\
+  firefox viewer monitor calculator clocks mines
 SIZE=1200x630 DIR=public bun e2e/shot.ts overview && mv public/overview.png public/og.png
 ```
 
@@ -153,9 +158,27 @@ hücresi kaydedildiği için hiçbiri yer değiştirmez. Yeni dosyalar ilk boş 
 ## Uygulamalar
 
 Files, Terminal, Text Editor, Firefox, Calculator, Image Viewer, Settings ve System Monitor, ayrıca bonus olarak
-Clocks ve Mines. Uygulamalar `shell/chrome.tsx` içindeki ortak bileşenleri kullanır: header bar yuvaları,
-diyaloglar, sekme şeritleri, segmentli seçiciler ve bir hata sınırı. Bir uygulama çökerse masaüstü ayakta kalır,
-pencerede "has stopped" mesajı çıkar.
+Clocks ve Mines. Her biri Ubuntu 24.04'ün gönderdiği sürüme göre çizilir ve davranır; sürüm numaraları
+`apps/registry.ts`'te durur ve uygulamanın About penceresinde görünür.
+
+Uygulamalar iki ortak katmanı kullanır. `shell/chrome.tsx` header bar yuvalarını, diyalogları, sürükleyerek
+sıralanabilen sekme şeritlerini, segmentli seçicileri ve hata sınırını verir; bir uygulama çökerse masaüstü ayakta
+kalır, pencerede "has stopped" mesajı çıkar. `shell/adw.tsx` libadwaita 1.5 parçalarını verir: About penceresi ve
+Keyboard Shortcuts penceresi (Ctrl+?) açan ☰ ana menü, "Undo" eylemli toast'lar, boş durumlar için status page,
+dar pencerede alta inen view switcher ve boxed-list tercih satırları.
+
+| Uygulama       | Öne çıkanlar                                                                                                                                                      |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files          | Nautilus 46: konum çubuğu ve breadcrumb, ızgara ve liste görünümü, yazarak arama, yeniden adlandırma, Ctrl+Z ile geri alma, Çöp, Özellikler, sekmeler             |
+| Terminal       | GNOME Terminal 3.52: sekmeler, arama çubuğu, profil tercihleri (renk şeması, yazı tipi, imleç), yakınlaştırma, sağ tık menüsü                                     |
+| Text Editor    | GNOME Text Editor 46: Open açılır listesi, sekmeler, "Save Changes?" uyarısı, Discard Changes, ara/değiştir, dil ve satır bilgisi, tercihler                      |
+| Settings       | GNOME Settings 46 + Ubuntu Desktop paneli: Wi-Fi, Bluetooth, Displays, Sound, Power, Multitasking, Appearance, Apps, Notifications, Search, Keyboard ve diğerleri |
+| Firefox        | Kimlik kutusu, yer imi yıldızı ve yer imi çubuğu, yakınlaştırma rozeti, Stop/Reload, gizli pencere, kapatılan sekmeyi geri açma, Firefox kısayolları              |
+| Image Viewer   | Loupe 46: ekran üstü önceki/sonraki ve yakınlaştırma düğmeleri, Image Properties paneli, döndürme, geri alınabilir çöpe atma, arka plan yapma, panoya kopyalama   |
+| System Monitor | Sıralanabilir süreç tablosu ve araması, End/Kill/Stop onayları, öncelik değiştirme, süreç özellikleri, CPU/bellek/ağ grafikleri, dosya sistemleri                 |
+| Calculator     | Basic, Advanced (derece/radyan, ters ve hiperbolik fonksiyonlar), Financial (10 GNOME fonksiyonu) ve Programming (taban, kelime boyu, bit paneli) kipleri         |
+| Clocks         | Dünya saatleri, haftanın günlerinde tekrar eden alarmlar, turlu kronometre, zamanlayıcı; alarm ve zamanlayıcı pencere kapalıyken de bildirim verir                |
+| Mines          | GNOME Mines 40: üç klasik alan ve özel boyut, chording, soru işareti bayrakları, klavyeyle oynama, duraklatma, alan başına en iyi on süre                         |
 
 GNOME'dan alınıp sonuna kadar çalışır hale getirilen davranışlar şunlar: sıcak köşe, Screen Blank süresi dolunca
 otomatik kilit, kaçırılan bildirimleri sayan kilit ekranı, pencere menüsünde Always on Top ve Move to Workspace,
@@ -172,6 +195,11 @@ Battery Status API'yi destekliyorsa pil durumu da gerçektir.
 - Super, Alt+Tab, Alt+F4 ve Ctrl+Alt+T'yi işletim sistemi ya da tarayıcı önce yakalayabilir. Tam ekranda
   Chromium'un Keyboard Lock API'si bunları sayfaya iletir. Her kısayolun tarayıcıyla çakışmayan bir karşılığı da var
   ve Settings › Keyboard'da listelenir; örneğin Etkinlikler için Ctrl+Shift+Space, Alt+Tab için Alt+\`.
+- System Monitor'deki süreçler ve CPU, bellek ve ağ değerleri gerçek değildir. Süreç listesi açık pencerelerden ve
+  Ubuntu'nun tipik servislerinden türetilir. File Systems sekmesi tarayıcının depolama tahminini
+  (`navigator.storage.estimate`) gösterir.
+- Clocks'taki alarmlar ve zamanlayıcılar yalnızca sekme açıkken çalar. Arka plandaki sekmelerde tarayıcı
+  zamanlayıcıları yavaşlatabildiği için bildirim birkaç saniye gecikebilir.
 - `localStorage` yaklaşık 5 MB'tır. Data URL olarak saklanan büyük görseller bunu çabuk doldurur.
 - Dolu bir hücreye bırakılan masaüstü ikonu yerinde kalır. Ubuntu'nun masaüstü ikonları (DING) onu bir sonraki boş
   hücreye iterdi.
