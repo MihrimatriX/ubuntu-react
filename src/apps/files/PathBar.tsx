@@ -5,8 +5,14 @@ import { Home } from "lucide-react";
 import { HOME, TRASH, resolve } from "../../os/fs";
 import { notify, useOS } from "../../os/store";
 import { RECENT, STARRED } from "./entries";
+import { OTHER } from "./Sidebar";
 
-const SPECIAL: Record<string, string> = { [RECENT]: "Recent", [STARRED]: "Starred", [TRASH]: "Trash" };
+const SPECIAL: Record<string, string> = {
+  [RECENT]: "Recent",
+  [STARRED]: "Starred",
+  [TRASH]: "Trash",
+  [OTHER]: "Other Locations",
+};
 
 type Props = {
   location: string;
