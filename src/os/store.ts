@@ -101,6 +101,9 @@ export type Settings = {
   calcWordSize: 8 | 16 | 32 | 64;
   /** Firefox's bookmarks toolbar. */
   firefoxBookmarks: Bookmark[];
+  /** Mines: best times (seconds, fastest first) per "rows×cols×mines", and right-click question marks. */
+  minesScores: Record<string, number[]>;
+  minesQuestions: boolean;
 };
 
 /** A Clocks alarm. `days` are 0 (Sunday) … 6; empty means "once". */
@@ -155,6 +158,8 @@ const defaultSettings = (): Settings => ({
   calcBase: 10,
   calcWordSize: 64,
   firefoxBookmarks: DEFAULT_BOOKMARKS,
+  minesScores: {},
+  minesQuestions: true,
 });
 
 export type Note = {
