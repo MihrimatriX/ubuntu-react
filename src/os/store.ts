@@ -79,6 +79,11 @@ export type Settings = {
   leftHanded: boolean;
   naturalScroll: boolean;
   pointerSpeed: number;
+  /** Text Editor preferences (GNOME Text Editor's defaults). */
+  editorLineNumbers: boolean;
+  editorHighlightLine: boolean;
+  editorWrap: boolean;
+  editorRightMargin: boolean;
 };
 
 const defaultSettings = (): Settings => ({
@@ -115,6 +120,10 @@ const defaultSettings = (): Settings => ({
   leftHanded: false,
   naturalScroll: false,
   pointerSpeed: 0,
+  editorLineNumbers: false,
+  editorHighlightLine: false,
+  editorWrap: true,
+  editorRightMargin: false,
 });
 
 export type Note = {
@@ -131,7 +140,7 @@ type Clipboard = { paths: string[]; cut: boolean } | null;
 export type MenuItem =
   { label: string; action?: () => void; disabled?: boolean; checked?: boolean; shortcut?: string } | "separator";
 /** `popover` menus (an app's ☰ Main Menu) follow the light/dark theme and hang from the anchor's right edge. */
-export type Menu = { x: number; y: number; items: MenuItem[]; popover?: boolean } | null;
+export type Menu = { x: number; y: number; items: MenuItem[]; popover?: boolean; alignStart?: boolean } | null;
 
 type CoreSlice = {
   fs: Fs;
@@ -163,7 +172,8 @@ type CoreSlice = {
   menu: Menu;
   openMenu: (event: { clientX: number; clientY: number; preventDefault: () => void }, items: MenuItem[]) => void;
   /** Opens `items` as a libadwaita popover below `anchor`, right-aligned to it (header-bar menu buttons). */
-  openPopover: (anchor: HTMLElement, items: MenuItem[]) => void;
+  /** `align: "start"` hangs it from the anchor's left edge instead (buttons at the start of a header). */
+  openPopover: (anchor: HTMLElement, items: MenuItem[], align?: "start" | "end") => void;
   closeMenu: () => void;
   openWith: string | null;
   setOpenWith: (path: string | null) => void;
@@ -226,9 +236,10 @@ export const useOS = create<OSState>()(
         event.preventDefault();
         set({ menu: { x: event.clientX, y: event.clientY, items } });
       },
-      openPopover(anchor, items) {
+      openPopover(anchor, items, align = "end") {
         const rect = anchor.getBoundingClientRect();
-        set({ menu: { x: rect.right, y: rect.bottom + 4, items, popover: true } });
+        const alignStart = align === "start";
+        set({ menu: { x: alignStart ? rect.left : rect.right, y: rect.bottom + 4, items, popover: true, alignStart } });
       },
       closeMenu: () => set({ menu: null }),
       openWith: null,
