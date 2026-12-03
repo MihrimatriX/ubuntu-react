@@ -2,6 +2,7 @@
 // screenshot per scene into e2e/shots, for visual review against Ubuntu 24.04. Usage: bun e2e/shot.ts [scene...]
 // DIR, SIZE (WxH) and EXT (png/jpg) override the output folder, viewport and format, e.g. for docs/screenshots.
 import { chromium, type Page } from "playwright-core";
+import { launchOptions } from "./browser";
 
 const URL = process.env.URL ?? "http://localhost:5173";
 const DIR = process.env.DIR ?? "e2e/shots";
@@ -53,23 +54,37 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   calculator: async (page) => {
     await openApp(page, "Calculator");
     await page.keyboard.type("12*(3+4)\n");
+    await page.keyboard.press("End");
   },
   viewer: async (page) => {
     await openApp(page, "Image Viewer");
+    await page.getByRole("button", { name: /Open Files/ }).click();
+    await page.getByText("Wallpapers", { exact: true }).last().dblclick();
     await page
-      .getByText("ubuntu-logo.svg")
-      .dblclick()
+      .locator("li, [role=option], button")
+      .filter({ hasText: /\.svg$/ })
+      .first()
+      .dblclick({ timeout: 3000 })
       .catch(() => {});
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(800);
+    await page.keyboard.press("Alt+Enter");
   },
   settings: async (page) => {
     await openApp(page, "Settings");
   },
   monitor: async (page) => {
     await openApp(page, "System Monitor");
+    await page.getByRole("tab", { name: "Resources" }).click();
+    await page.waitForTimeout(3000);
   },
   mines: async (page) => {
     await openApp(page, "Mines");
+    await page.getByRole("button", { name: /16 × 16/ }).click();
+    await page
+      .getByRole("gridcell")
+      .nth(8 * 16 + 8)
+      .click();
+    await page.waitForTimeout(1200);
   },
   clocks: async (page) => {
     await openApp(page, "Clocks");
@@ -120,7 +135,7 @@ const SCENES: Record<string, (page: Page) => Promise<void>> = {
   },
 };
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch(launchOptions);
 const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(SCENES);
 for (const name of names) {
   const page = await browser.newPage({ viewport: { width: WIDTH!, height: HEIGHT! } });

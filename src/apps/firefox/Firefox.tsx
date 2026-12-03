@@ -49,19 +49,27 @@ const titleOf = (url: string) => (url === HOME_URL ? "New Tab" : hostOf(url));
 export const PRIVATE_FLAG = "--private-window";
 
 /** The site's own favicon, falling back to a globe when it has none. */
+/** The site's favicon once it has loaded; a globe while it loads or when the site has none. */
 function Favicon({ url }: { url: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [url]);
+  const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  useEffect(() => {
+    setState("loading");
+  }, [url]);
   if (url === HOME_URL || url.startsWith("about:")) return <img src={ICONS.firefox} alt="" className="size-4" />;
-  if (failed) return <Globe className="size-4 shrink-0 opacity-70" />;
   return (
-    <img
-      src={`https://${hostOf(url)}/favicon.ico`}
-      alt=""
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="size-4 shrink-0"
-    />
+    <>
+      {state !== "loaded" && <Globe className="size-4 shrink-0 opacity-70" />}
+      {state !== "failed" && (
+        <img
+          src={`https://${hostOf(url)}/favicon.ico`}
+          alt=""
+          referrerPolicy="no-referrer"
+          onLoad={() => setState("loaded")}
+          onError={() => setState("failed")}
+          className={`size-4 shrink-0 ${state === "loaded" ? "" : "hidden"}`}
+        />
+      )}
+    </>
   );
 }
 

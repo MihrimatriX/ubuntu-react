@@ -2,6 +2,7 @@
 // boot → login → Terminal `mkdir test && cd test && echo hi > a.txt` → visible in Files → double-click opens
 // Text Editor → edit → Ctrl+S → `cat` in Terminal shows the edit. Run with the dev server up: bun run e2e
 import { chromium, type Page } from "playwright-core";
+import { launchOptions } from "./browser";
 
 const URL = process.env.URL ?? "http://localhost:5173";
 
@@ -16,7 +17,7 @@ const readFile = (page: Page, path: string) =>
     path,
   );
 
-const browser = await chromium.launch({ channel: "chrome" });
+const browser = await chromium.launch(launchOptions);
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errors: string[] = [];
 page.on("pageerror", (error) => errors.push(error.message));
