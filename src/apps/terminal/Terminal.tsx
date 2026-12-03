@@ -7,7 +7,7 @@ import { ChevronDown, ChevronUp, Plus, Search, X } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import { HOME } from "../../os/fs";
 import { useOS, type MenuItem } from "../../os/store";
-import { HeaderSlot, TabStrip } from "../../shell/chrome";
+import { HeaderSlot, reorder, TabStrip } from "../../shell/chrome";
 import type { AppProps } from "../registry";
 import { SCHEMES, TermSession, type SchemeId, type TermPrefs } from "./session";
 import { MainMenu, PrefGroup, PrefRow, type ShortcutGroup } from "../../shell/adw";
@@ -269,6 +269,7 @@ export default function TerminalApp({ windowId, args }: AppProps) {
           title={(tab) => tab.title}
           onSelect={setActive}
           onClose={closeTab}
+          onMove={(id, to) => setTabs((all) => reorder(all, id, to))}
           className="bg-header p-1 text-fg [&>[role=tab]]:max-w-none"
         />
       )}
@@ -322,16 +323,19 @@ export default function TerminalApp({ windowId, args }: AppProps) {
         className="relative min-h-0 flex-1"
         onContextMenu={(e) => useOS.getState().openMenu(e, terminalMenu())}
       >
-        {tabs.map((tab) => (
-          <div
-            key={tab.id}
-            ref={(el) => {
-              if (el) hosts.current.set(tab.id, el);
-            }}
-            className="absolute inset-0 py-1 pl-2"
-            style={{ visibility: tab.id === active ? "visible" : "hidden" }}
-          />
-        ))}
+        {/* Stable order, so reordering tabs never moves a live terminal in the DOM. */}
+        {[...tabs]
+          .sort((a, b) => a.id - b.id)
+          .map((tab) => (
+            <div
+              key={tab.id}
+              ref={(el) => {
+                if (el) hosts.current.set(tab.id, el);
+              }}
+              className="absolute inset-0 py-1 pl-2"
+              style={{ visibility: tab.id === active ? "visible" : "hidden" }}
+            />
+          ))}
       </div>
       {showPrefs && <Preferences prefs={prefs} onClose={() => setShowPrefs(false)} />}
     </div>

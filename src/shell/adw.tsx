@@ -110,8 +110,11 @@ export function MainMenu({
   appId: string;
   items?: MenuItem[];
   shortcuts?: ShortcutGroup[];
-  /** "sidebar" puts the button in the sidebar's header, as Settings and Files do in GNOME 46. */
-  side?: "end" | "sidebar";
+  /**
+   * "sidebar" puts the button in the sidebar's header, as Settings and Files do in GNOME 46; "inline" renders
+   * it where the component is placed (Firefox keeps its ☰ in its own toolbar).
+   */
+  side?: "end" | "sidebar" | "inline";
 }) {
   const app = appById(appId)!;
   const button = useRef<HTMLButtonElement>(null);
@@ -142,19 +145,26 @@ export function MainMenu({
     return () => removeEventListener("keydown", onKeyDown, true);
   }, [windowId, shortcuts]);
 
+  const trigger = (
+    <button
+      ref={button}
+      aria-label="Main Menu"
+      title="Main Menu"
+      className={`btn btn-flat ${side === "sidebar" ? "ml-auto" : ""}`}
+      onClick={open}
+    >
+      <MenuIcon className="size-4" />
+    </button>
+  );
   return (
     <>
-      <HeaderSlot windowId={windowId} side={side}>
-        <button
-          ref={button}
-          aria-label="Main Menu"
-          title="Main Menu"
-          className={`btn btn-flat ${side === "sidebar" ? "ml-auto" : ""}`}
-          onClick={open}
-        >
-          <MenuIcon className="size-4" />
-        </button>
-      </HeaderSlot>
+      {side === "inline" ? (
+        trigger
+      ) : (
+        <HeaderSlot windowId={windowId} side={side}>
+          {trigger}
+        </HeaderSlot>
+      )}
       {sheet === "about" && <AboutDialog appId={appId} onClose={() => setSheet(null)} />}
       {sheet === "shortcuts" && shortcuts && <ShortcutsWindow groups={shortcuts} onClose={() => setSheet(null)} />}
     </>

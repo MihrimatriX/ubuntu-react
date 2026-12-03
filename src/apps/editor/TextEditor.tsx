@@ -10,7 +10,7 @@ import { ChevronDown, Plus, X } from "lucide-react";
 import { basename, dirname, read, write, HOME } from "../../os/fs";
 import { tryFs, useOS } from "../../os/store";
 import { FilePicker } from "../../shell/FilePicker";
-import { Dialog, HeaderSlot, saveHandlers, TabStrip } from "../../shell/chrome";
+import { Dialog, HeaderSlot, saveHandlers, reorder, TabStrip } from "../../shell/chrome";
 import type { Fs } from "../../os/fs";
 import type { AppProps } from "../registry";
 import { createEditor, languageName, prefsFor, prefsSlot, themeFor, themeSlot, type EditorPrefs } from "./cm";
@@ -266,21 +266,24 @@ export default function TextEditor({ windowId, filePath }: AppProps) {
           active={active}
           onSelect={setActive}
           onClose={closeTab}
+          onMove={(id, to) => setTabs((all) => reorder(all, id, to))}
           className="border-b border-line bg-header p-1 [&>[role=tab]]:max-w-none"
           title={(tab) => `${tab.dirty ? "• " : ""}${tab.path ? basename(tab.path) : "New Document"}`}
         />
       )}
       <div className="relative min-h-0 flex-1">
-        {tabs.map((tab) => (
-          <div
-            key={tab.id}
-            ref={(el) => {
-              if (el) hosts.current.set(tab.id, el);
-            }}
-            className="absolute inset-0"
-            style={{ display: tab.id === active ? "block" : "none" }}
-          />
-        ))}
+        {[...tabs]
+          .sort((a, b) => a.id - b.id)
+          .map((tab) => (
+            <div
+              key={tab.id}
+              ref={(el) => {
+                if (el) hosts.current.set(tab.id, el);
+              }}
+              className="absolute inset-0"
+              style={{ display: tab.id === active ? "block" : "none" }}
+            />
+          ))}
       </div>
       <footer className="flex justify-end gap-6 border-t border-line bg-window px-3 py-1 text-xs text-fg-dim">
         <span>{languageName(current.path)}</span>

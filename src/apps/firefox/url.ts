@@ -69,3 +69,28 @@ export const hostOf = (url: string) => {
     return url;
   }
 };
+
+/** What the identity box at the start of the address bar shows. */
+export type Security = "newtab" | "internal" | "secure" | "insecure";
+export function securityOf(url: string): Security {
+  if (url === HOME_URL) return "newtab";
+  if (url.startsWith("about:")) return "internal";
+  return url.startsWith("https:") ? "secure" : "insecure";
+}
+
+/** Firefox trims "http(s)://" (and a lone trailing slash) from the address bar while it is not focused. */
+export const displayUrl = (url: string) =>
+  url === HOME_URL ? "" : url.replace(/^https?:\/\//, "").replace(/^([^/]+)\/$/, "$1");
+
+/** Firefox's zoom steps (Ctrl+= / Ctrl+-). */
+export const ZOOM_STEPS = [0.3, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.2, 1.33, 1.5, 1.7, 2, 2.4, 3];
+export function zoomStep(current: number, direction: 1 | -1): number {
+  const index = ZOOM_STEPS.findIndex((step) => step >= current - 0.001);
+  const at = index < 0 ? ZOOM_STEPS.length - 1 : index;
+  const exact = Math.abs(ZOOM_STEPS[at]! - current) < 0.001;
+  const next = direction > 0 ? (exact ? at + 1 : at) : at - 1;
+  return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, next))]!;
+}
+
+export type Bookmark = { title: string; url: string };
+export const DEFAULT_BOOKMARKS: Bookmark[] = EMBEDDABLE.slice(0, 6);
