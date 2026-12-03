@@ -1,6 +1,7 @@
 // Shared window-chrome building blocks used by apps: header-bar slots, alert dialogs, a crash boundary,
 // the libadwaita segmented switcher (Calculator, System Monitor, Clocks) and a closable tab strip
-// (Terminal, Text Editor, Firefox).
+// (Terminal, Text Editor, Firefox). The rest of libadwaita (Main Menu, About, toasts, status pages,
+// preference rows) lives in adw.tsx.
 import { Component, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Plus, X } from "lucide-react";
@@ -8,14 +9,17 @@ import { Plus, X } from "lucide-react";
 /** Save callbacks registered by apps with unsaved state, used by the close-confirmation dialog. */
 export const saveHandlers = new Map<string, () => boolean>();
 
-/** Portals app widgets into the header bar; content in the "center" slot replaces the window title. */
+/**
+ * Portals app widgets into the header bar; content in the "center" slot replaces the window title. The
+ * "sidebar" slot exists only for apps that declare `sidebarWidth` (split header).
+ */
 export function HeaderSlot({
   windowId,
   side = "start",
   children,
 }: {
   windowId: string;
-  side?: "start" | "center" | "end";
+  side?: "start" | "center" | "end" | "sidebar";
   children: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLElement | null>(null);
@@ -25,40 +29,58 @@ export function HeaderSlot({
   return target ? createPortal(children, target) : null;
 }
 
-type Action = { label: string; style?: "danger" | "accent"; run: () => void };
+type Action = { label: string; style?: "danger" | "accent"; run: () => void; disabled?: boolean };
 
-/** Libadwaita alert dialog, modal over its window. Cancel (or Esc) dismisses; the actions follow it. */
+/**
+ * Libadwaita 1.5 AdwAlertDialog, modal over its window: heading, body, optional extra content (an entry,
+ * a list) and a row of rounded responses. Cancel (or Esc) dismisses; Enter runs the last enabled action.
+ */
 export function Dialog({
   title,
   body,
   onCancel,
   actions,
+  cancelLabel,
+  children,
 }: {
   title: string;
-  body: ReactNode;
+  body?: ReactNode;
   onCancel: () => void;
   actions: Action[];
+  cancelLabel?: string;
+  children?: ReactNode;
 }) {
+  const primary = actions.findLast((action) => !action.disabled);
   return (
     <div
-      className="absolute inset-0 z-50 grid place-items-center bg-black/40"
-      onKeyDown={(e) => e.key === "Escape" && onCancel()}
+      className="absolute inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        } else if (e.key === "Enter" && primary && (e.target as HTMLElement).tagName === "INPUT") {
+          e.preventDefault();
+          primary.run();
+        }
+      }}
     >
       <div
         role="alertdialog"
         aria-label={title}
-        className="anim-pop w-80 rounded-xl bg-popover p-5 text-center text-fg shadow-xl"
+        className="anim-pop w-full max-w-[372px] rounded-[14px] bg-popover px-6 pb-6 pt-8 text-center text-fg shadow-2xl"
       >
-        <h3 className="font-bold">{title}</h3>
-        <div className="mt-2 text-sm text-fg-dim">{body}</div>
-        <div className="mt-5 flex gap-2 [&>*]:flex-1">
-          <button autoFocus className="btn" onClick={onCancel}>
-            {actions.length ? "Cancel" : "Close"}
+        <h3 className="text-xl font-bold leading-tight">{title}</h3>
+        {body && <div className="mt-2.5 text-sm text-fg-dim">{body}</div>}
+        {children && <div className="mt-4 text-left">{children}</div>}
+        <div className="mt-6 flex gap-3 [&>*]:flex-1 [&>*]:!h-10 [&>*]:!rounded-full">
+          <button autoFocus={!children} className="btn" onClick={onCancel}>
+            {cancelLabel ?? (actions.length ? "Cancel" : "Close")}
           </button>
           {actions.map((action) => (
             <button
               key={action.label}
-              className={`btn ${action.style ? `btn-${action.style}` : ""}`}
+              disabled={action.disabled}
+              className={`btn font-bold ${action.style ? `btn-${action.style}` : ""}`}
               onClick={action.run}
             >
               {action.label}

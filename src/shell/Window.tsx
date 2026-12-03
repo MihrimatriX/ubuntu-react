@@ -10,6 +10,7 @@ import { overviewLayout, snapRect, type Edge, type Rect } from "../lib/snap";
 import { useOS, type MenuItem } from "../os/store";
 import { applyRect, CONTROLS, useDragResize, useViewport, useWorkArea, type Zone } from "../os/useDragResize";
 import { focusedWindow, workspaceCount, type Win } from "../os/windows";
+import { ToastOverlay } from "./adw";
 import { AppErrorBoundary, Dialog, saveHandlers } from "./chrome";
 import { overviewCard } from "./Overview";
 
@@ -132,41 +133,51 @@ export const Window = memo(function Window({ win }: { win: Win }) {
             onPointerDown={startDrag}
             onContextMenu={(e) => !(e.target as HTMLElement).closest(CONTROLS) && os.openMenu(e, windowMenu(win))}
             onDoubleClick={(e) => !(e.target as HTMLElement).closest(CONTROLS) && os.toggleMaximize(win.id)}
-            className="relative flex h-[46px] shrink-0 touch-none items-center gap-1 border-b border-line bg-header px-1.5"
+            className="flex h-[46px] shrink-0 touch-none border-b border-line bg-header"
           >
-            <div
-              id={`hdr-start-${win.id}`}
-              className={`z-10 flex items-center gap-1 ${app.hideTitle ? "min-w-0 flex-1" : ""}`}
-            />
-            {!app.hideTitle && (
-              <>
-                <div
-                  id={`hdr-center-${win.id}`}
-                  className="hdr-center absolute inset-x-0 mx-auto flex w-fit max-w-[55%] justify-center"
-                />
-                <h2
-                  className={`pointer-events-none absolute inset-x-28 truncate text-center text-sm font-bold ${focused ? "" : "opacity-60"}`}
-                >
-                  {win.dirty ? "• " : ""}
-                  {win.title}
-                </h2>
-                <div className="flex-1" />
-              </>
+            {app.sidebarWidth && (
+              // Split header (AdwNavigationSplitView): the sidebar pane gets its own header bar.
+              <div
+                id={`hdr-sidebar-${win.id}`}
+                className="relative flex h-full shrink-0 items-center gap-1 border-r border-line bg-sidebar px-1.5"
+                style={{ width: app.sidebarWidth }}
+              />
             )}
-            <div id={`hdr-end-${win.id}`} className="z-10 flex items-center gap-1" />
-            <div className="z-10 ml-2 flex gap-3 pr-1.5">
-              <ControlButton label="Minimize" onClick={() => os.minimizeWindow(win.id)}>
-                <Minus />
-              </ControlButton>
-              <ControlButton
-                label={win.state === "max" ? "Restore" : "Maximize"}
-                onClick={() => os.toggleMaximize(win.id)}
-              >
-                {win.state === "max" ? <Copy /> : <Square />}
-              </ControlButton>
-              <ControlButton label="Close" onClick={() => os.requestClose(win.id)}>
-                <X />
-              </ControlButton>
+            <div className="relative flex h-full min-w-0 flex-1 items-center gap-1 px-1.5">
+              <div
+                id={`hdr-start-${win.id}`}
+                className={`z-10 flex items-center gap-1 ${app.hideTitle ? "min-w-0 flex-1" : ""}`}
+              />
+              {!app.hideTitle && (
+                <>
+                  <div
+                    id={`hdr-center-${win.id}`}
+                    className="hdr-center absolute inset-x-0 mx-auto flex w-fit max-w-[55%] justify-center"
+                  />
+                  <h2
+                    className={`pointer-events-none absolute inset-x-28 truncate text-center text-sm font-bold ${focused ? "" : "opacity-60"}`}
+                  >
+                    {win.dirty ? "• " : ""}
+                    {win.title}
+                  </h2>
+                  <div className="flex-1" />
+                </>
+              )}
+              <div id={`hdr-end-${win.id}`} className="z-10 flex items-center gap-1" />
+              <div className="z-10 ml-2 flex gap-3 pr-1.5">
+                <ControlButton label="Minimize" onClick={() => os.minimizeWindow(win.id)}>
+                  <Minus />
+                </ControlButton>
+                <ControlButton
+                  label={win.state === "max" ? "Restore" : "Maximize"}
+                  onClick={() => os.toggleMaximize(win.id)}
+                >
+                  {win.state === "max" ? <Copy /> : <Square />}
+                </ControlButton>
+                <ControlButton label="Close" onClick={() => os.requestClose(win.id)}>
+                  <X />
+                </ControlButton>
+              </div>
             </div>
           </header>
           <main className="relative min-h-0 flex-1 overflow-hidden">
@@ -175,6 +186,7 @@ export const Window = memo(function Window({ win }: { win: Win }) {
                 <app.component windowId={win.id} filePath={win.filePath} args={win.args} />
               </Suspense>
             </AppErrorBoundary>
+            <ToastOverlay windowId={win.id} />
             {win.confirmClose && <ConfirmClose win={win} />}
           </main>
         </div>

@@ -20,7 +20,17 @@ export type AppDef = {
   keywords?: string;
   /** The app draws its own title-bar content (e.g. Firefox tabs) instead of a centered title. */
   hideTitle?: boolean;
+  /** Width of the app's sidebar; the header bar is split so the sidebar pane gets its own (slot "sidebar"). */
+  sidebarWidth?: number;
+  /** Shown in the app's About dialog: the version Ubuntu 24.04 ships, and who makes it. */
+  about: { version: string; developer: string; website: string; license?: string };
 };
+
+const GNOME = (version: string, project: string) => ({
+  version,
+  developer: "The GNOME Project",
+  website: `https://apps.gnome.org/${project}/`,
+});
 
 export const APPS: AppDef[] = [
   {
@@ -35,6 +45,12 @@ export const APPS: AppDef[] = [
     hideTitle: true,
     opens: ["text/html"],
     keywords: "web browser internet",
+    about: {
+      version: "146.0",
+      developer: "Mozilla",
+      website: "https://www.mozilla.org/firefox/",
+      license: "Mozilla Public License 2.0",
+    },
   },
   {
     id: "files",
@@ -42,11 +58,13 @@ export const APPS: AppDef[] = [
     description: "Access and organize files",
     icon: ICONS.files,
     component: lazy(() => import("./files/Files")),
+    sidebarWidth: 208,
     defaultSize: { w: 880, h: 560 },
     minSize: { w: 480, h: 320 },
     pinned: true,
     opens: ["inode/directory"],
     keywords: "nautilus folder explorer",
+    about: GNOME("46.2", "Nautilus"),
   },
   {
     id: "terminal",
@@ -58,6 +76,11 @@ export const APPS: AppDef[] = [
     minSize: { w: 360, h: 220 },
     pinned: true,
     keywords: "shell console command bash",
+    about: {
+      version: "3.52.0",
+      developer: "The GNOME Project",
+      website: "https://help.gnome.org/users/gnome-terminal/",
+    },
   },
   {
     id: "text-editor",
@@ -70,6 +93,7 @@ export const APPS: AppDef[] = [
     pinned: true,
     opens: ["text/*", "application/json"],
     keywords: "gedit gnome-text-editor notepad code",
+    about: GNOME("46.3", "TextEditor"),
   },
   {
     id: "calculator",
@@ -82,6 +106,7 @@ export const APPS: AppDef[] = [
     singleInstance: true,
     hideTitle: true,
     keywords: "math",
+    about: GNOME("46.1", "Calculator"),
   },
   {
     id: "image-viewer",
@@ -93,6 +118,7 @@ export const APPS: AppDef[] = [
     minSize: { w: 360, h: 260 },
     opens: ["image/*"],
     keywords: "photo picture loupe eog",
+    about: GNOME("46.3", "Loupe"),
   },
   {
     id: "system-monitor",
@@ -104,6 +130,7 @@ export const APPS: AppDef[] = [
     minSize: { w: 480, h: 320 },
     singleInstance: true,
     keywords: "task manager process cpu memory",
+    about: GNOME("46.0", "SystemMonitor"),
   },
   {
     id: "settings",
@@ -111,11 +138,13 @@ export const APPS: AppDef[] = [
     description: "Utility to configure the GNOME desktop",
     icon: ICONS.settings,
     component: lazy(() => import("./settings/Settings")),
+    sidebarWidth: 240,
     defaultSize: { w: 900, h: 620 },
     minSize: { w: 560, h: 400 },
     singleInstance: true,
     pinned: true,
     keywords: "preferences control wallpaper background appearance dock",
+    about: GNOME("46.0", "Settings"),
   },
   {
     id: "clocks",
@@ -127,6 +156,7 @@ export const APPS: AppDef[] = [
     minSize: { w: 420, h: 380 },
     singleInstance: true,
     keywords: "time stopwatch timer world alarm",
+    about: GNOME("46.0", "Clocks"),
   },
   {
     id: "mines",
@@ -137,6 +167,7 @@ export const APPS: AppDef[] = [
     defaultSize: { w: 560, h: 600 },
     minSize: { w: 340, h: 400 },
     keywords: "game minesweeper",
+    about: GNOME("40.1", "Mines"),
   },
 ];
 

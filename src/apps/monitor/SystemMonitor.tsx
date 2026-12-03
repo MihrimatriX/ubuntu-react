@@ -8,6 +8,7 @@ import { useOS } from "../../os/store";
 import { QUOTA_CHARS } from "../../os/storage";
 import { HeaderSlot, Segmented } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { MainMenu } from "../../shell/adw";
 
 const SAMPLES = 60;
 const SYSTEM = [
@@ -90,6 +91,7 @@ export default function SystemMonitor({ windowId }: AppProps) {
           onChange={setTab}
         />
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="system-monitor" />
       {tab === "processes" && (
         <>
           <div className="min-h-0 flex-1 overflow-auto bg-view">

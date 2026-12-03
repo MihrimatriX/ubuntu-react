@@ -7,11 +7,32 @@ import { useOS } from "../../os/store";
 import { FilePicker } from "../../shell/FilePicker";
 import { HeaderSlot } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { MainMenu, type ShortcutGroup } from "../../shell/adw";
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 20;
 type View = { zoom: number | "fit"; x: number; y: number; rotation: number };
 const FIT: View = { zoom: "fit", x: 0, y: 0, rotation: 0 };
+
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Navigation",
+    shortcuts: [
+      ["←", "Previous image"],
+      ["→", "Next image"],
+    ],
+  },
+  {
+    title: "View",
+    shortcuts: [
+      ["+", "Zoom in"],
+      ["-", "Zoom out"],
+      ["0", "Best fit"],
+      ["1", "Original size"],
+      ["R", "Rotate clockwise"],
+    ],
+  },
+];
 
 export default function ImageViewer({ windowId, filePath }: AppProps) {
   const fs = useOS((state) => state.fs);
@@ -116,6 +137,7 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
           <RotateCw className="size-4" />
         </button>
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="image-viewer" shortcuts={SHORTCUTS} />
       <div
         ref={stage}
         className="relative min-h-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"

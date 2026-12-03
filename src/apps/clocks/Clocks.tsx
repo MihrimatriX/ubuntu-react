@@ -4,6 +4,7 @@ import { notify, useOS, WORLD_CITIES } from "../../os/store";
 import { ICONS } from "../../os/icons";
 import { HeaderSlot, Segmented } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { MainMenu } from "../../shell/adw";
 
 const pad = (value: number) => String(Math.floor(value)).padStart(2, "0");
 const duration = (ms: number) => `${pad(ms / 3_600_000)}:${pad((ms / 60_000) % 60)}:${pad((ms / 1000) % 60)}`;
@@ -143,6 +144,7 @@ export default function Clocks({ windowId }: AppProps) {
           onChange={setTab}
         />
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="clocks" />
       <div className="mx-auto max-w-xl">
         <Page />
       </div>

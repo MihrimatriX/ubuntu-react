@@ -11,10 +11,33 @@ import { FilePicker } from "../../shell/FilePicker";
 import { Dialog, HeaderSlot, saveHandlers, TabStrip } from "../../shell/chrome";
 import type { AppProps } from "../registry";
 import { createEditor, languageName, themeFor, themeSlot } from "./cm";
+import { MainMenu, type ShortcutGroup } from "../../shell/adw";
 
 type Tab = { id: number; path: string | null; dirty: boolean };
 type Doc = { view: EditorView; saved: Text };
 let tabCounter = 0;
+
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Documents",
+    shortcuts: [
+      ["Ctrl+O", "Open"],
+      ["Ctrl+T", "New tab"],
+      ["Ctrl+W", "Close tab"],
+      ["Ctrl+S", "Save"],
+      ["Ctrl+Shift+S", "Save as"],
+    ],
+  },
+  {
+    title: "Editing",
+    shortcuts: [
+      ["Ctrl+Z", "Undo"],
+      ["Ctrl+Shift+Z", "Redo"],
+      ["Ctrl+F", "Find"],
+      ["Ctrl+H", "Find and replace"],
+    ],
+  },
+];
 
 export default function TextEditor({ windowId, filePath }: AppProps) {
   const dark = useOS((state) => state.settings.theme === "dark");
@@ -147,6 +170,7 @@ export default function TextEditor({ windowId, filePath }: AppProps) {
           Save As…
         </button>
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="text-editor" shortcuts={SHORTCUTS} />
       {tabs.length > 1 && (
         <TabStrip
           tabs={tabs}

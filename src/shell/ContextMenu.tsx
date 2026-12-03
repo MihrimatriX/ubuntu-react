@@ -18,7 +18,11 @@ export function ContextMenu() {
     // Flip to the other side of the anchor point when the menu would overflow, then clamp.
     const flip = (start: number, size: number, limit: number) =>
       Math.max(MARGIN, start + size > limit - MARGIN ? Math.min(start - size, limit - size - MARGIN) : start);
-    setPosition({ x: flip(menu.x, width, innerWidth), y: flip(menu.y, height, innerHeight) });
+    // Popovers hang from the anchor's right edge (menu.x), context menus start at the pointer.
+    const x = menu.popover
+      ? Math.max(MARGIN, Math.min(menu.x - width, innerWidth - width - MARGIN))
+      : flip(menu.x, width, innerWidth);
+    setPosition({ x, y: flip(menu.y, height, innerHeight) });
     ref.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [menu]);
 
@@ -53,18 +57,26 @@ export function ContextMenu() {
         role="menu"
         onKeyDown={onKeyDown}
         onPointerDown={(e) => e.stopPropagation()}
-        className="anim-pop absolute min-w-52 rounded-xl border border-white/10 bg-[#353535] p-1.5 text-sm text-white shadow-2xl"
+        className={`anim-pop absolute min-w-52 rounded-xl border p-1.5 text-sm shadow-2xl ${
+          menu.popover ? "border-line bg-popover text-fg" : "border-white/10 bg-[#353535] text-white"
+        }`}
         style={{ left: position.x, top: position.y }}
       >
         {menu.items.map((item, index) =>
           item === "separator" ? (
-            <div key={index} role="separator" className="mx-2 my-1 h-px bg-white/10" />
+            <div
+              key={index}
+              role="separator"
+              className={`mx-2 my-1 h-px ${menu.popover ? "bg-line" : "bg-white/10"}`}
+            />
           ) : (
             <button
               key={index}
               role="menuitem"
               disabled={item.disabled}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none disabled:opacity-40"
+              className={`flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left focus:outline-none disabled:opacity-40 ${
+                menu.popover ? "hover:bg-hover focus:bg-hover" : "hover:bg-white/10 focus:bg-white/10"
+              }`}
               onClick={() => {
                 closeMenu();
                 item.action?.();
@@ -72,7 +84,9 @@ export function ContextMenu() {
             >
               <span className="w-4">{item.checked && <Check className="size-4" />}</span>
               <span className="flex-1">{item.label}</span>
-              {item.shortcut && <span className="text-xs text-white/50">{item.shortcut}</span>}
+              {item.shortcut && (
+                <span className={`text-xs ${menu.popover ? "text-fg-dim" : "text-white/50"}`}>{item.shortcut}</span>
+              )}
             </button>
           ),
         )}
