@@ -20,6 +20,8 @@ export type AppDef = {
   keywords?: string;
   /** The app draws its own title-bar content (e.g. Firefox tabs) instead of a centered title. */
   hideTitle?: boolean;
+  /** Width of the app's sidebar; the header bar is split so the sidebar pane gets its own (slot "sidebar"). */
+  sidebarWidth?: number;
   /** Shown in the app's About dialog: the version Ubuntu 24.04 ships, and who makes it. */
   about: { version: string; developer: string; website: string; license?: string };
 };
@@ -56,6 +58,7 @@ export const APPS: AppDef[] = [
     description: "Access and organize files",
     icon: ICONS.files,
     component: lazy(() => import("./files/Files")),
+    sidebarWidth: 208,
     defaultSize: { w: 880, h: 560 },
     minSize: { w: 480, h: 320 },
     pinned: true,
@@ -135,6 +138,7 @@ export const APPS: AppDef[] = [
     description: "Utility to configure the GNOME desktop",
     icon: ICONS.settings,
     component: lazy(() => import("./settings/Settings")),
+    sidebarWidth: 240,
     defaultSize: { w: 900, h: 620 },
     minSize: { w: 560, h: 400 },
     singleInstance: true,

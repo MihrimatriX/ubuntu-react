@@ -268,7 +268,7 @@ export default function Files({ windowId, filePath }: AppProps) {
           <EllipsisVertical className="size-4" />
         </button>
       </HeaderSlot>
-      <MainMenu windowId={windowId} appId="files" shortcuts={SHORTCUTS} />
+      <MainMenu windowId={windowId} appId="files" shortcuts={SHORTCUTS} side="sidebar" />
       <Sidebar current={location} onNavigate={navigate} />
       <div className="flex min-w-0 flex-1 flex-col">
         {trashView && (

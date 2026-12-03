@@ -9,14 +9,17 @@ import { Plus, X } from "lucide-react";
 /** Save callbacks registered by apps with unsaved state, used by the close-confirmation dialog. */
 export const saveHandlers = new Map<string, () => boolean>();
 
-/** Portals app widgets into the header bar; content in the "center" slot replaces the window title. */
+/**
+ * Portals app widgets into the header bar; content in the "center" slot replaces the window title. The
+ * "sidebar" slot exists only for apps that declare `sidebarWidth` (split header).
+ */
 export function HeaderSlot({
   windowId,
   side = "start",
   children,
 }: {
   windowId: string;
-  side?: "start" | "center" | "end";
+  side?: "start" | "center" | "end" | "sidebar";
   children: ReactNode;
 }) {
   const [target, setTarget] = useState<HTMLElement | null>(null);

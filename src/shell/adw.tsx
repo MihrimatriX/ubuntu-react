@@ -54,11 +54,14 @@ export function MainMenu({
   appId,
   items = [],
   shortcuts,
+  side = "end",
 }: {
   windowId: string;
   appId: string;
   items?: MenuItem[];
   shortcuts?: ShortcutGroup[];
+  /** "sidebar" puts the button in the sidebar's header, as Settings and Files do in GNOME 46. */
+  side?: "end" | "sidebar";
 }) {
   const app = appById(appId)!;
   const button = useRef<HTMLButtonElement>(null);
@@ -91,8 +94,14 @@ export function MainMenu({
 
   return (
     <>
-      <HeaderSlot windowId={windowId} side="end">
-        <button ref={button} aria-label="Main Menu" title="Main Menu" className="btn btn-flat" onClick={open}>
+      <HeaderSlot windowId={windowId} side={side}>
+        <button
+          ref={button}
+          aria-label="Main Menu"
+          title="Main Menu"
+          className={`btn btn-flat ${side === "sidebar" ? "ml-auto" : ""}`}
+          onClick={open}
+        >
           <MenuIcon className="size-4" />
         </button>
       </HeaderSlot>

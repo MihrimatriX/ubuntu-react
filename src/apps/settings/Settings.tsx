@@ -68,7 +68,7 @@ export default function Settings({ windowId, args }: AppProps) {
 
   return (
     <div className="flex h-full">
-      <MainMenu windowId={windowId} appId="settings" />
+      <MainMenu windowId={windowId} appId="settings" side="sidebar" />
       <nav aria-label="Settings" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto bg-sidebar p-2">
         <label className="mb-2 flex shrink-0 items-center gap-2 rounded-md bg-hover px-2">
           <Search className="size-4 text-fg-dim" />
