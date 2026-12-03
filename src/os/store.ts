@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { APPS } from "../apps/registry";
+import type { AngleUnit, Base } from "../lib/calc";
 import type { DockPosition } from "../lib/snap";
 import { FsError, type Fs } from "./fs";
 import { WALLPAPERS, seedFs } from "./seed";
@@ -92,6 +93,11 @@ export type Settings = {
   /** Clocks: world clock time zones (also shown in the top bar's calendar) and alarms. */
   clocksWorld: string[];
   clocksAlarms: Alarm[];
+  /** Calculator: mode, angle unit, and Programming mode's base and word size (bits). */
+  calcMode: "basic" | "advanced" | "financial" | "programming";
+  calcAngle: AngleUnit;
+  calcBase: Base;
+  calcWordSize: 8 | 16 | 32 | 64;
 };
 
 /** A Clocks alarm. `days` are 0 (Sunday) … 6; empty means "once". */
@@ -141,6 +147,10 @@ const defaultSettings = (): Settings => ({
   termBlink: true,
   clocksWorld: WORLD_CITIES.map(([, zone]) => zone),
   clocksAlarms: [],
+  calcMode: "basic",
+  calcAngle: "degrees",
+  calcBase: 10,
+  calcWordSize: 64,
 });
 
 export type Note = {
