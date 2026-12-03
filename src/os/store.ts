@@ -84,6 +84,11 @@ export type Settings = {
   editorHighlightLine: boolean;
   editorWrap: boolean;
   editorRightMargin: boolean;
+  /** Terminal profile (GNOME Terminal's "Unnamed" profile). */
+  termScheme: string;
+  termFontSize: number;
+  termCursor: "block" | "bar" | "underline";
+  termBlink: boolean;
 };
 
 const defaultSettings = (): Settings => ({
@@ -124,6 +129,10 @@ const defaultSettings = (): Settings => ({
   editorHighlightLine: false,
   editorWrap: true,
   editorRightMargin: false,
+  termScheme: "yaru",
+  termFontSize: 15,
+  termCursor: "block",
+  termBlink: true,
 });
 
 export type Note = {
