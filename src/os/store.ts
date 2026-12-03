@@ -89,7 +89,13 @@ export type Settings = {
   termFontSize: number;
   termCursor: "block" | "bar" | "underline";
   termBlink: boolean;
+  /** Clocks: world clock time zones (also shown in the top bar's calendar) and alarms. */
+  clocksWorld: string[];
+  clocksAlarms: Alarm[];
 };
+
+/** A Clocks alarm. `days` are 0 (Sunday) … 6; empty means "once". */
+export type Alarm = { id: number; hour: number; minute: number; name: string; days: number[]; enabled: boolean };
 
 const defaultSettings = (): Settings => ({
   theme: "light",
@@ -133,6 +139,8 @@ const defaultSettings = (): Settings => ({
   termFontSize: 15,
   termCursor: "block",
   termBlink: true,
+  clocksWorld: WORLD_CITIES.map(([, zone]) => zone),
+  clocksAlarms: [],
 });
 
 export type Note = {

@@ -15,6 +15,7 @@ import { Notifications } from "./Notifications";
 import { Overview, OverviewBackdrop } from "./Overview";
 import { TopBar } from "./TopBar";
 import { Window } from "./Window";
+import { useClockWatcher } from "../apps/clocks/model";
 
 function OpenWith() {
   const path = useOS((state) => state.openWith);
@@ -89,6 +90,7 @@ export function Desktop() {
   const locked = useOS((state) => state.locked);
   useGlobalKeyboard(!locked);
   useIdleLock(!locked);
+  useClockWatcher();
 
   return (
     <div

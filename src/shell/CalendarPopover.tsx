@@ -1,7 +1,8 @@
 // Date menu: notification list + Do Not Disturb on the left, month calendar (with month paging) on the right.
 import { useState } from "react";
 import { BellOff, ChevronLeft, ChevronRight } from "lucide-react";
-import { useOS, WORLD_CITIES } from "../os/store";
+import { useOS } from "../os/store";
+import { cityOf } from "../apps/clocks/model";
 import { Switch } from "./chrome";
 import { NoteCard } from "./Notifications";
 
@@ -16,6 +17,9 @@ function monthGrid(month: Date): Date[] {
 
 export function CalendarPopover({ onClose }: { onClose: () => void }) {
   const clock24 = useOS((state) => state.settings.clock24);
+  // GNOME Shell lists the clocks saved in GNOME Clocks, minus the one for the zone you are in.
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const worldClocks = useOS((state) => state.settings.clocksWorld).filter((zone) => zone !== localZone);
   const notes = useOS((state) => state.notes);
   const dnd = useOS((state) => state.settings.dnd);
   const os = useOS.getState();
@@ -97,9 +101,10 @@ export function CalendarPopover({ onClose }: { onClose: () => void }) {
           }}
         >
           <b className="mb-1 block">World Clocks</b>
-          {WORLD_CITIES.slice(1, 4).map(([city, zone]) => (
-            <span key={city} className="flex justify-between text-white/80">
-              {city}
+          {!worldClocks.length && <span className="text-white/80">Add world clocks…</span>}
+          {worldClocks.slice(0, 3).map((zone) => (
+            <span key={zone} className="flex justify-between text-white/80">
+              {cityOf(zone)}
               <span>
                 {new Date().toLocaleTimeString("en-US", {
                   timeZone: zone,
