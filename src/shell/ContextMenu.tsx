@@ -19,9 +19,11 @@ export function ContextMenu() {
     const flip = (start: number, size: number, limit: number) =>
       Math.max(MARGIN, start + size > limit - MARGIN ? Math.min(start - size, limit - size - MARGIN) : start);
     // Popovers hang from the anchor's right edge (menu.x), context menus start at the pointer.
-    const x = menu.popover
-      ? Math.max(MARGIN, Math.min(menu.x - width, innerWidth - width - MARGIN))
-      : flip(menu.x, width, innerWidth);
+    const x = menu.alignStart
+      ? Math.max(MARGIN, Math.min(menu.x, innerWidth - width - MARGIN))
+      : menu.popover
+        ? Math.max(MARGIN, Math.min(menu.x - width, innerWidth - width - MARGIN))
+        : flip(menu.x, width, innerWidth);
     setPosition({ x, y: flip(menu.y, height, innerHeight) });
     ref.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }, [menu]);
