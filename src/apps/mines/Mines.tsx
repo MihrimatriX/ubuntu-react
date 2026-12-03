@@ -4,6 +4,7 @@ import { Flag } from "lucide-react";
 import { emptyBoard, lost, placeMines, reveal, toggleFlag, won, type Board } from "../../lib/mines";
 import { HeaderSlot } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { MainMenu } from "../../shell/adw";
 
 const SIZES = { Small: [8, 8, 10], Medium: [16, 16, 40], Large: [16, 30, 99] } as const;
 type Size = keyof typeof SIZES;
@@ -51,6 +52,7 @@ export default function Mines({ windowId }: AppProps) {
           ))}
         </select>
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="mines" />
       <div className="flex w-full max-w-md items-center justify-between text-sm">
         <span className="flex items-center gap-1">
           <Flag className="size-4 text-red-600" />

@@ -116,7 +116,8 @@ type Overlay = "none" | "overview" | "grid";
 type Clipboard = { paths: string[]; cut: boolean } | null;
 export type MenuItem =
   { label: string; action?: () => void; disabled?: boolean; checked?: boolean; shortcut?: string } | "separator";
-export type Menu = { x: number; y: number; items: MenuItem[] } | null;
+/** `popover` menus (an app's ☰ Main Menu) follow the light/dark theme and hang from the anchor's right edge. */
+export type Menu = { x: number; y: number; items: MenuItem[]; popover?: boolean } | null;
 
 type CoreSlice = {
   fs: Fs;
@@ -147,6 +148,8 @@ type CoreSlice = {
   setSwitcher: (index: number | null) => void;
   menu: Menu;
   openMenu: (event: { clientX: number; clientY: number; preventDefault: () => void }, items: MenuItem[]) => void;
+  /** Opens `items` as a libadwaita popover below `anchor`, right-aligned to it (header-bar menu buttons). */
+  openPopover: (anchor: HTMLElement, items: MenuItem[]) => void;
   closeMenu: () => void;
   openWith: string | null;
   setOpenWith: (path: string | null) => void;
@@ -208,6 +211,10 @@ export const useOS = create<OSState>()(
       openMenu(event, items) {
         event.preventDefault();
         set({ menu: { x: event.clientX, y: event.clientY, items } });
+      },
+      openPopover(anchor, items) {
+        const rect = anchor.getBoundingClientRect();
+        set({ menu: { x: rect.right, y: rect.bottom + 4, items, popover: true } });
       },
       closeMenu: () => set({ menu: null }),
       openWith: null,

@@ -22,6 +22,32 @@ import {
 import { PathBar } from "./PathBar";
 import { Sidebar } from "./Sidebar";
 import { FileView } from "./FileView";
+import { MainMenu, type ShortcutGroup } from "../../shell/adw";
+
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "General",
+    shortcuts: [
+      ["Ctrl+F", "Search"],
+      ["Ctrl+L", "Enter location"],
+      ["Ctrl+H", "Show hidden files"],
+      ["Backspace", "Go to parent folder"],
+      ["F10", "Open main menu"],
+    ],
+  },
+  {
+    title: "Editing",
+    shortcuts: [
+      ["Ctrl+A", "Select all"],
+      ["Ctrl+X", "Cut"],
+      ["Ctrl+C", "Copy"],
+      ["Ctrl+V", "Paste"],
+      ["F2", "Rename"],
+      ["Delete", "Move to Trash"],
+      ["Ctrl+I", "Properties"],
+    ],
+  },
+];
 
 export default function Files({ windowId, filePath }: AppProps) {
   const fs = useOS((state) => state.fs);
@@ -242,6 +268,7 @@ export default function Files({ windowId, filePath }: AppProps) {
           <EllipsisVertical className="size-4" />
         </button>
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="files" shortcuts={SHORTCUTS} />
       <Sidebar current={location} onNavigate={navigate} />
       <div className="flex min-w-0 flex-1 flex-col">
         {trashView && (

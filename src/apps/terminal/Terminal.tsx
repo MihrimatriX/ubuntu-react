@@ -8,9 +8,32 @@ import { useOS, type MenuItem } from "../../os/store";
 import { HeaderSlot, TabStrip } from "../../shell/chrome";
 import type { AppProps } from "../registry";
 import { TermSession } from "./session";
+import { MainMenu, type ShortcutGroup } from "../../shell/adw";
 
 let tabCounter = 0;
 const FONT = '15px "Ubuntu Mono"';
+
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Tabs and Windows",
+    shortcuts: [
+      ["Ctrl+Shift+T", "New tab"],
+      ["Ctrl+Shift+W", "Close tab"],
+      ["Ctrl+Shift+N", "New window"],
+    ],
+  },
+  {
+    title: "Shell",
+    shortcuts: [
+      ["Ctrl+Shift+C", "Copy selection"],
+      ["Ctrl+C", "Interrupt"],
+      ["Ctrl+L", "Clear screen"],
+      ["Ctrl+U", "Delete to start of line"],
+      ["Tab", "Complete"],
+      ["↑", "Previous command"],
+    ],
+  },
+];
 
 export default function TerminalApp({ windowId, args }: AppProps) {
   const [tabs, setTabs] = useState(() => [{ id: ++tabCounter, title: "ubuntu@ubuntu: ~" }]);
@@ -121,6 +144,7 @@ export default function TerminalApp({ windowId, args }: AppProps) {
           <Plus className="size-4" />
         </button>
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="terminal" shortcuts={SHORTCUTS} />
       {tabs.length > 1 && (
         <TabStrip
           tabs={tabs}

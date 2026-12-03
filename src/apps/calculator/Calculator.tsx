@@ -4,10 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import { CalcError, evaluate, formatNumber } from "../../lib/calc";
 import { HeaderSlot, Segmented } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { MainMenu, type ShortcutGroup } from "../../shell/adw";
 
 const BASIC = ["7", "8", "9", "÷", "⌫", "4", "5", "6", "×", "(", "1", "2", "3", "−", ")", "0", ".", "%", "+", "="];
 const ADVANCED = ["sin(", "cos(", "tan(", "π", "^", "ln(", "log(", "√(", "e", "!"];
 const KEY_MAP: Record<string, string> = { "*": "×", "/": "÷", "-": "−" };
+
+const SHORTCUTS: ShortcutGroup[] = [
+  {
+    title: "Calculator",
+    shortcuts: [
+      ["Enter", "Calculate result"],
+      ["Escape", "Clear"],
+      ["Backspace", "Delete last character"],
+    ],
+  },
+];
 
 export default function Calculator({ windowId }: AppProps) {
   const [mode, setMode] = useState<"basic" | "advanced">("basic");
@@ -78,6 +90,7 @@ export default function Calculator({ windowId }: AppProps) {
       <HeaderSlot windowId={windowId}>
         <Segmented label="Mode" value={mode} options={{ basic: "Basic", advanced: "Advanced" }} onChange={setMode} />
       </HeaderSlot>
+      <MainMenu windowId={windowId} appId="calculator" shortcuts={SHORTCUTS} />
       <div className="flex min-h-28 flex-1 flex-col justify-end overflow-hidden rounded-lg bg-view p-3 text-right">
         <div className="flex-1 overflow-y-auto text-sm text-fg-dim">
           {history.map((item, index) => (

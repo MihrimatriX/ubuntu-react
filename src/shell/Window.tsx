@@ -10,6 +10,7 @@ import { overviewLayout, snapRect, type Edge, type Rect } from "../lib/snap";
 import { useOS, type MenuItem } from "../os/store";
 import { applyRect, CONTROLS, useDragResize, useViewport, useWorkArea, type Zone } from "../os/useDragResize";
 import { focusedWindow, workspaceCount, type Win } from "../os/windows";
+import { ToastOverlay } from "./adw";
 import { AppErrorBoundary, Dialog, saveHandlers } from "./chrome";
 import { overviewCard } from "./Overview";
 
@@ -175,6 +176,7 @@ export const Window = memo(function Window({ win }: { win: Win }) {
                 <app.component windowId={win.id} filePath={win.filePath} args={win.args} />
               </Suspense>
             </AppErrorBoundary>
+            <ToastOverlay windowId={win.id} />
             {win.confirmClose && <ConfirmClose win={win} />}
           </main>
         </div>

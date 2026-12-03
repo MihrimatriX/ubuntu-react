@@ -20,6 +20,7 @@ import { useOS } from "../../os/store";
 import type { AppProps } from "../registry";
 import { About, Appearance, Keyboard, Sound, UbuntuDesktop } from "./pages";
 import { Bluetooth, DateTime, Displays, Multitasking, Notifications, Power, Wifi } from "./system-pages";
+import { MainMenu } from "../../shell/adw";
 
 const PAGES: { id: string; label: string; icon: ReactNode; page: FC; aliases?: string }[] = [
   { id: "wifi", label: "Wi-Fi", icon: <WifiIcon />, page: Wifi, aliases: "network wireless" },
@@ -67,6 +68,7 @@ export default function Settings({ windowId, args }: AppProps) {
 
   return (
     <div className="flex h-full">
+      <MainMenu windowId={windowId} appId="settings" />
       <nav aria-label="Settings" className="flex w-60 shrink-0 flex-col gap-0.5 overflow-y-auto bg-sidebar p-2">
         <label className="mb-2 flex shrink-0 items-center gap-2 rounded-md bg-hover px-2">
           <Search className="size-4 text-fg-dim" />
