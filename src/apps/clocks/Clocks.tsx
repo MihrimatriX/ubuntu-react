@@ -50,7 +50,9 @@ export default function Clocks({ windowId }: AppProps) {
   const root = useRef<HTMLDivElement>(null);
   const { add, Page } = PAGES[page];
 
-  useEffect(() => root.current?.focus(), []);
+  useEffect(() => {
+    root.current?.focus();
+  }, []);
 
   // AdwViewSwitcher's narrow layout (icon above a small label) when the labels would not fit beside the menu.
   const [narrow, setNarrow] = useState(false);
