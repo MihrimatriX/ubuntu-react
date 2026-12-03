@@ -71,6 +71,14 @@ export type Settings = {
   dnd: boolean;
   deviceName: string;
   starred: string[];
+  /** Accessibility: real effects, applied on <html> by main.tsx. */
+  largeText: boolean;
+  reduceMotion: boolean;
+  highContrast: boolean;
+  /** Mouse & Touchpad: stored like GNOME does, but the browser owns the actual pointer. */
+  leftHanded: boolean;
+  naturalScroll: boolean;
+  pointerSpeed: number;
 };
 
 const defaultSettings = (): Settings => ({
@@ -101,6 +109,12 @@ const defaultSettings = (): Settings => ({
   dnd: false,
   deviceName: "ubuntu",
   starred: [],
+  largeText: false,
+  reduceMotion: false,
+  highContrast: false,
+  leftHanded: false,
+  naturalScroll: false,
+  pointerSpeed: 0,
 });
 
 export type Note = {

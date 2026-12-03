@@ -173,6 +173,25 @@
   animation: slide-in 180ms ease-out;
 }
 
+/* Settings › Accessibility › High Contrast: Adwaita's HC palette darkens borders and dimmed text. */
+:root[data-high-contrast] {
+  --line: rgb(0 0 0 / 0.5);
+  --fg-dim: #3d3d3d;
+  --hover: rgb(0 0 0 / 0.12);
+}
+:root[data-high-contrast][data-theme="dark"] {
+  --line: rgb(255 255 255 / 0.5);
+  --fg-dim: #f2f2f2;
+  --hover: rgb(255 255 255 / 0.16);
+}
+/* Settings › Accessibility › Reduce Animation */
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after {
+  animation-duration: 1ms !important;
+  transition-duration: 1ms !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
