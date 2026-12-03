@@ -152,7 +152,7 @@ export const APPS: AppDef[] = [
     description: "Clocks for world times, plus alarms, stopwatch and a timer",
     icon: ICONS.clocks,
     component: lazy(() => import("./clocks/Clocks")),
-    defaultSize: { w: 620, h: 520 },
+    defaultSize: { w: 760, h: 560 },
     minSize: { w: 420, h: 380 },
     singleInstance: true,
     keywords: "time stopwatch timer world alarm",
