@@ -1,45 +1,55 @@
-// CodeMirror 6 setup for Text Editor: basicSetup (search/replace panel, history...) plus a language picked
-// from the file extension, a theme compartment that follows Light/Dark and a prefs compartment for the
-// View preferences (line numbers, current line, wrapping, right margin) — all switchable at runtime.
-import { basicSetup } from "codemirror";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
-import { openSearchPanel } from "@codemirror/search";
-import { css } from "@codemirror/lang-css";
-import { html } from "@codemirror/lang-html";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
-import { python } from "@codemirror/lang-python";
-import { oneDark } from "@codemirror/theme-one-dark";
-import { extension } from "../../os/fs";
+// CodeMirror 6 set up like GtkSourceView in GNOME Text Editor: history, search state for our own find bar, and
+// compartments for everything that can change while a document is open (language, colors, preferences).
+import { defaultKeymap, deleteLine, history, historyKeymap, indentLess, indentMore } from "@codemirror/commands";
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  HighlightStyle,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { highlightSelectionMatches, search } from "@codemirror/search";
+import { Compartment, EditorSelection, EditorState, type Extension } from "@codemirror/state";
+import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
+import {
+  drawSelection,
+  dropCursor,
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { languageOf } from "./languages";
 
-const LANGUAGES: Record<string, [string, () => Extension]> = {
-  js: ["JavaScript", () => javascript()],
-  jsx: ["JavaScript", () => javascript({ jsx: true })],
-  ts: ["TypeScript", () => javascript({ typescript: true })],
-  tsx: ["TypeScript", () => javascript({ typescript: true, jsx: true })],
-  md: ["Markdown", () => markdown()],
-  html: ["HTML", () => html()],
-  css: ["CSS", () => css()],
-  json: ["JSON", () => json()],
-  py: ["Python", () => python()],
-};
-
-export const languageName = (path: string | null) => (path && LANGUAGES[extension(path)]?.[0]) || "Plain Text";
-
+export const languageSlot = new Compartment();
 export const themeSlot = new Compartment();
 export const prefsSlot = new Compartment();
 
-export type EditorPrefs = { lineNumbers: boolean; highlightLine: boolean; wrap: boolean; rightMargin: boolean };
+export type EditorPrefs = {
+  lineNumbers: boolean;
+  highlightLine: boolean;
+  wrap: boolean;
+  rightMargin: boolean;
+  spelling: boolean;
+  fontSize: number;
+  /** Tab inserts a tab character instead of spaces. */
+  tabs: boolean;
+  indent: number;
+};
 
-/** GNOME Text Editor's View preferences on top of basicSetup: hide gutters, current-line highlight, wrap, margin. */
-export const prefsFor = ({ lineNumbers, highlightLine, wrap, rightMargin }: EditorPrefs): Extension => [
-  wrap ? EditorView.lineWrapping : [],
+export const prefsFor = (prefs: EditorPrefs): Extension => [
+  prefs.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+  prefs.highlightLine ? highlightActiveLine() : [],
+  prefs.wrap ? EditorView.lineWrapping : [],
+  EditorState.tabSize.of(prefs.indent),
+  indentUnit.of(prefs.tabs ? "\t" : " ".repeat(prefs.indent)),
+  EditorView.contentAttributes.of({ spellcheck: String(prefs.spelling) }),
   EditorView.theme({
-    ...(lineNumbers ? {} : { ".cm-gutters": { display: "none" } }),
-    ...(highlightLine ? {} : { ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" } }),
-    ...(rightMargin && {
+    "&": { fontSize: `${prefs.fontSize}px` },
+    ...(prefs.rightMargin && {
       ".cm-content": {
         backgroundImage:
           "linear-gradient(to right, transparent calc(80ch + 12px), var(--line) calc(80ch + 12px), var(--line) calc(80ch + 13px), transparent calc(80ch + 13px))",
@@ -47,32 +57,58 @@ export const prefsFor = ({ lineNumbers, highlightLine, wrap, rightMargin }: Edit
     }),
   }),
 ];
-export const themeFor = (dark: boolean): Extension =>
-  dark
-    ? oneDark
-    : EditorView.theme({
-        "&": { backgroundColor: "var(--view)" },
-        ".cm-gutters": { backgroundColor: "var(--window)", border: "none" },
-      });
+export const themeFor = (dark: boolean): Extension => [
+  EditorView.theme({}, { dark }),
+  syntaxHighlighting(dark ? oneDarkHighlightStyle : lightStyle),
+];
+/** CodeMirror's light colors without its underlined headings. */
+const lightStyle = HighlightStyle.define(
+  defaultHighlightStyle.specs.map((spec) => ({ ...spec, textDecoration: undefined })),
+);
 
 const base = EditorView.theme({
-  "&": { height: "100%", fontSize: "14px" },
-  ".cm-scroller": { fontFamily: '"Ubuntu Mono", monospace', lineHeight: "1.5" },
-  ".cm-content": { padding: "12px 0" },
+  "&": { height: "100%", backgroundColor: "var(--view)", color: "var(--fg)" },
+  "&.cm-focused": { outline: "none" },
+  ".cm-scroller": { fontFamily: '"Ubuntu Sans Mono Variable", monospace', lineHeight: "1.5" },
+  ".cm-content": { padding: "12px 0", caretColor: "var(--fg)" },
   ".cm-line": { padding: "0 12px" },
+  ".cm-cursor": { borderLeftColor: "var(--fg)" },
+  ".cm-gutters": { backgroundColor: "var(--window)", color: "var(--fg-dim)", border: "none" },
+  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--hover)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground": {
+    background: "color-mix(in srgb, var(--accent) 35%, transparent)",
+  },
+  ".cm-searchMatch": { backgroundColor: "rgb(248 228 92 / 0.45)", borderRadius: "3px" },
+  ".cm-searchMatch-selected": { backgroundColor: "rgb(230 97 0 / 0.55)" },
+  ".cm-panels": { display: "none" },
 });
 
-type Hooks = { onUpdate: (view: EditorView) => void; commands: Record<string, () => boolean> };
+/** Tab with a selection indents its lines; without one it inserts a tab, or spaces up to the next stop. */
+function insertIndent(view: EditorView): boolean {
+  const { state } = view;
+  if (state.selection.ranges.some((range) => !range.empty)) return indentMore(view);
+  const unit = state.facet(indentUnit);
+  view.dispatch(
+    state.changeByRange((range) => {
+      const column = range.head - state.doc.lineAt(range.head).from;
+      const text = unit === "\t" ? unit : " ".repeat(unit.length - (column % unit.length));
+      return { changes: { from: range.head, insert: text }, range: EditorSelection.cursor(range.head + text.length) };
+    }),
+    { scrollIntoView: true, userEvent: "input" },
+  );
+  return true;
+}
+
+type Hooks = { onUpdate: (view: EditorView, docChanged: boolean) => void; commands: Record<string, () => boolean> };
 
 export function createEditor(
   parent: HTMLElement,
   text: string,
-  path: string | null,
+  language: string,
   dark: boolean,
   prefs: EditorPrefs,
   hooks: Hooks,
 ): EditorView {
-  const language = path ? LANGUAGES[extension(path)]?.[1]() : undefined;
   return new EditorView({
     parent,
     state: EditorState.create({
@@ -80,15 +116,26 @@ export function createEditor(
       extensions: [
         keymap.of([
           ...Object.entries(hooks.commands).map(([key, run]) => ({ key, run, preventDefault: true })),
-          { key: "Mod-h", run: openSearchPanel },
+          { key: "Mod-d", run: deleteLine, preventDefault: true },
+          { key: "Tab", run: insertIndent, shift: indentLess },
+          ...defaultKeymap,
+          ...historyKeymap,
         ]),
-        basicSetup,
+        highlightSpecialChars(),
+        history(),
+        drawSelection(),
+        dropCursor(),
+        indentOnInput(),
+        bracketMatching(),
+        highlightSelectionMatches(),
+        // The find bar is ours; an empty panel keeps CodeMirror's match highlighting switched on.
+        search({ top: true, createPanel: () => ({ dom: document.createElement("div") }) }),
         base,
+        languageSlot.of(languageOf(language)),
         themeSlot.of(themeFor(dark)),
         prefsSlot.of(prefsFor(prefs)),
-        language ?? [],
         EditorView.updateListener.of(
-          (update) => (update.docChanged || update.selectionSet) && hooks.onUpdate(update.view),
+          (update) => (update.docChanged || update.selectionSet) && hooks.onUpdate(update.view, update.docChanged),
         ),
       ],
     }),

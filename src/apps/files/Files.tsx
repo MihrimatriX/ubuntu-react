@@ -1,14 +1,15 @@
 // Files (Nautilus 46): tabs (Ctrl+T), back/forward history, breadcrumb path bar (Ctrl+L to type a path),
-// grid/list views, sorting, recursive search (Ctrl+F or just start typing), arrow-key selection, clipboard
-// (Ctrl+X/C/V), F2 rename, Delete → Trash with an "Undo" toast, Ctrl+Z / Ctrl+Shift+Z, Properties, a Trash
+// grid/list views with zoom, sorting, recursive search with filters (Ctrl+F or just start typing), arrow-key
+// selection, clipboard (Ctrl+X/C/V), Move to / Copy to, F2 rename, Delete → Trash with an "Undo" toast, Ctrl+Z /
+// Ctrl+Shift+Z, Properties, bookmarks, zip archives, importing from and downloading to the real computer, a Trash
 // view with Restore / Empty Trash, Other Locations, status pages for empty views and Nautilus's floating
 // selection bar. Opening a file goes through openPath(), i.e. its MIME type picks the app.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
-  EllipsisVertical,
   FolderOpen,
   Grid2x2,
   HardDrive,
@@ -16,13 +17,31 @@ import {
   Search,
   Star,
   Trash2,
-} from "lucide-react";
-import { HOME, TRASH, basename, dirname, emptyTrash, mkdir, resolve, restore, rm, trash, type Fs } from "../../os/fs";
-import { createIn, openPath, pasteInto } from "../../os/launch";
+} from "../../os/symbolic";
+import {
+  HOME,
+  TRASH,
+  basename,
+  cp,
+  dirname,
+  emptyTrash,
+  mkdir,
+  mv,
+  resolve,
+  restore,
+  rm,
+  trash,
+  uniqueName,
+  type Fs,
+} from "../../os/fs";
+import { isTrusted } from "../../lib/desktopEntry";
+import { createIn, newDocumentItem, openPath, pasteInto, runProgram } from "../../os/launch";
 import { tryFs, useOS, type MenuItem } from "../../os/store";
 import { QUOTA_CHARS } from "../../os/storage";
+import { compress, download, extract, pickFiles } from "../../os/transfer";
 import { MainMenu, PrefGroup, PrefRow, StatusPage, toast, type ShortcutGroup } from "../../shell/adw";
 import { Dialog, HeaderSlot, reorder, TabStrip } from "../../shell/chrome";
+import { FilePicker } from "../../shell/FilePicker";
 import type { AppProps } from "../registry";
 import {
   entriesFor,
@@ -34,9 +53,13 @@ import {
   type Entry,
   type SortKey,
 } from "./entries";
-import { FileView } from "./FileView";
+import { CompressDialog } from "./CompressDialog";
+import { acceptsPaths, dropPaths } from "./dnd";
+import { FileView, GRID_SIZES, ZOOM_DEFAULT } from "./FileView";
 import { PathBar } from "./PathBar";
+import { Properties } from "./Properties";
 import { OTHER, Sidebar } from "./Sidebar";
+import { AGES, KINDS, type Kind } from "./types";
 import { record, redo, undo, undoable } from "./undo";
 
 const SHORTCUTS: ShortcutGroup[] = [
@@ -45,8 +68,9 @@ const SHORTCUTS: ShortcutGroup[] = [
     shortcuts: [
       ["Ctrl+F", "Search"],
       ["Ctrl+L", "Enter location"],
-      ["Ctrl+H", "Show hidden files"],
+      ["Ctrl+D", "Bookmark current location"],
       ["Backspace", "Go to parent folder"],
+      ["Alt+Home", "Go to home folder"],
       ["Alt+←", "Go back"],
       ["Alt+→", "Go forward"],
       ["F10", "Open main menu"],
@@ -64,6 +88,17 @@ const SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "View",
+    shortcuts: [
+      ["Ctrl++", "Zoom in"],
+      ["Ctrl+−", "Zoom out"],
+      ["Ctrl+0", "Reset zoom"],
+      ["Ctrl+1", "List view"],
+      ["Ctrl+2", "Grid view"],
+      ["Ctrl+H", "Show hidden files"],
+    ],
+  },
+  {
     title: "Editing",
     shortcuts: [
       ["Ctrl+Shift+N", "New folder"],
@@ -76,7 +111,7 @@ const SHORTCUTS: ShortcutGroup[] = [
       ["Shift+Delete", "Delete permanently"],
       ["Ctrl+Z", "Undo"],
       ["Ctrl+Shift+Z", "Redo"],
-      ["Ctrl+I", "Properties"],
+      ["Alt+Enter", "Properties"],
     ],
   },
 ];
@@ -90,6 +125,15 @@ const TITLES: Record<string, string> = {
 };
 const titleOf = (location: string) => TITLES[location] ?? basename(location);
 const quote = (paths: string[]) => (paths.length === 1 ? `“${basename(paths[0]!)}”` : `${paths.length} items`);
+
+const SORTS: [label: string, key: SortKey, descending: boolean][] = [
+  ["A-Z", "name", false],
+  ["Z-A", "name", true],
+  ["Last Modified", "mtime", true],
+  ["First Modified", "mtime", false],
+  ["Size", "size", true],
+  ["Type", "type", false],
+];
 
 type Tab = { id: number; location: string };
 let nextTab = 1;
@@ -197,15 +241,28 @@ function FilesView({
   const starred = useOS((state) => state.settings.starred);
   const clipboard = useOS((state) => state.clipboard);
   const [history, setHistory] = useState({ stack: [initial], index: 0 });
-  const [view, setView] = useState<"grid" | "list">("grid");
-  const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({ key: "name", descending: false });
-  const [hidden, setHidden] = useState(false);
+  const {
+    filesView: view,
+    filesSort: sort,
+    filesHidden: hidden,
+    filesZoom: zoom,
+    filesBookmarks: bookmarks,
+    rememberRecent,
+  } = useOS((state) => state.settings);
+  const { setSetting } = useOS.getState();
+  const setSort = (next: { key: SortKey; descending: boolean }) => setSetting("filesSort", next);
+  const setHidden = (next: boolean) => setSetting("filesHidden", next);
+  const setView = (next: "grid" | "list") => setSetting("filesView", next);
+  const zoomBy = (step: number) => setSetting("filesZoom", Math.min(Math.max(zoom + step, 0), GRID_SIZES.length - 1));
   const [selected, setSelected] = useState<string[]>([]);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editingPath, setEditingPath] = useState(false);
   const [query, setQuery] = useState<string | null>(null);
+  const [filter, setFilter] = useState<{ kind: Kind; days: number }>({ kind: "any", days: 0 });
   const [properties, setProperties] = useState<Entry | null>(null);
-  const [dialog, setDialog] = useState<"new-folder" | "delete" | "empty-trash" | null>(null);
+  const [dialog, setDialog] = useState<"new-folder" | "delete" | "empty-trash" | "compress" | null>(null);
+  const [transfer, setTransfer] = useState<{ paths: string[]; kind: "move" | "copy" | "extract" } | null>(null);
+  const selectionAnchor = useRef<string | null>(null);
   const beforeRename = useRef(fs);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -214,11 +271,13 @@ function FilesView({
   const location = history.stack[history.index]!;
   const trashView = location === TRASH;
   const otherView = location === OTHER;
+  const options = { hidden, starred, recent: rememberRecent };
+  const filtering = query !== null && (query !== "" || filter.kind !== "any" || filter.days > 0);
   const listed = otherView
     ? []
-    : query
-      ? searchEntries(fs, location, query, { hidden, starred })
-      : entriesFor(fs, location, { hidden, starred });
+    : filtering
+      ? searchEntries(fs, location, query, options, filter)
+      : entriesFor(fs, location, options);
   const entries = sortEntries(listed, sort.key, sort.descending);
   const os = useOS.getState();
 
@@ -230,11 +289,13 @@ function FilesView({
   const go = (step: number) =>
     setHistory(({ stack, index }) => ({ stack, index: Math.min(Math.max(index + step, 0), stack.length - 1) }));
 
+  const follow = useEffectEvent((path: string) => path !== location && navigate(path));
   useEffect(() => {
-    if (filePath && filePath !== location) navigate(filePath);
+    if (filePath) follow(filePath);
   }, [filePath]);
+  const reportLocation = useEffectEvent(onLocation);
   useEffect(() => {
-    onLocation(location);
+    reportLocation(location);
     if (active) useOS.getState().patchWindow(windowId, { title: titleOf(location) });
   }, [location, windowId, active]);
   // A folder that disappears (deleted from Terminal, say) sends the window back to its nearest existing parent.
@@ -246,7 +307,11 @@ function FilesView({
   }, [fs, location]);
 
   const open = (entry: Entry) =>
-    entry.node.type === "dir" && !trashView ? navigate(entry.path) : openPath(entry.path);
+    entry.node.type === "dir" && !trashView
+      ? navigate(entry.path)
+      : entry.node.mime === "application/zip" && writable
+        ? extractHere(entry.path)
+        : openPath(entry.path);
 
   const undoAndFocus = () => {
     undo();
@@ -286,13 +351,52 @@ function FilesView({
         : [...new Set([...starred, ...paths])],
     );
   const writable = !location.includes("://") && !trashView;
+  /** Selects what an import or an archive operation created, once it is there. */
+  const reveal = (paths: string[], text?: string) => {
+    if (!paths.length) return;
+    setSelected(paths);
+    if (text) toast(windowId, text);
+  };
+  const importHere = () =>
+    void pickFiles(location).then((paths) => reveal(paths, `${quote(paths)} imported from your computer`));
+  const extractHere = (path: string, dir?: string) =>
+    void extract(path, dir).then((paths) => reveal(paths, paths.length ? `${quote(paths)} extracted` : undefined));
+  const toggleBookmark = () =>
+    setSetting(
+      "filesBookmarks",
+      bookmarks.includes(location) ? bookmarks.filter((path) => path !== location) : [...bookmarks, location],
+    );
+  /** Move to… / Copy to… */
+  const transferTo = (dir: string) => {
+    if (!transfer) return;
+    const { paths, kind } = transfer;
+    setTransfer(null);
+    if (kind === "extract") return extractHere(paths[0]!, dir);
+    const done = undoable(() =>
+      tryFs(
+        (next) =>
+          paths.reduce((acc, path) => {
+            const target = `${dir === "/" ? "" : dir}/${uniqueName(acc, dir, basename(path))}`;
+            if (kind === "copy") return cp(acc, path, target, true);
+            return dirname(path) === dir ? acc : mv(acc, path, target);
+          }, next),
+        kind === "copy" ? "Copy" : "Move",
+      ),
+    );
+    if (!done) return;
+    setSelected([]);
+    toast(windowId, `${quote(paths)} ${kind === "copy" ? "copied" : "moved"} to “${titleOf(dir)}”`, {
+      label: "Undo",
+      run: undoAndFocus,
+    });
+  };
   const startRename = (path: string) => {
     beforeRename.current = useOS.getState().fs;
     setRenaming(path);
   };
-  const createDocument = () => {
+  const createDocument = (template?: string) => {
     let path: string | undefined;
-    undoable(() => (path = createIn(location, "file")));
+    undoable(() => (path = createIn(location, "file", template)));
     if (!path) return;
     setSelected([path]);
     startRename(path);
@@ -305,29 +409,85 @@ function FilesView({
         { label: "Restore From Trash", action: () => restoreSelected(paths) },
         { label: "Delete Permanently…", shortcut: "Delete", action: () => trashSelected(paths) },
       ];
+    const isDir = entry.node.type === "dir";
+    const mime = entry.node.mime ?? "";
+    const elsewhere = filtering || location.includes("://");
     return [
-      {
-        label: entry.node.type === "dir" ? "Open" : "Open With Default Application",
-        action: () => openPath(entry.path),
-      },
-      ...(entry.node.type === "dir"
-        ? [{ label: "Open in New Tab", shortcut: "Ctrl+Enter", action: () => onNewTab(entry.path) }]
+      { label: "Open", shortcut: "Return", action: () => open(entry) },
+      ...(isDir
+        ? [
+            { label: "Open in New Tab", shortcut: "Ctrl+Return", action: () => onNewTab(entry.path) },
+            {
+              label: "Open in New Window",
+              action: () => os.openApp("files", { filePath: entry.path, newWindow: true }),
+            },
+            {
+              label: "Open in Terminal",
+              action: () => os.openApp("terminal", { args: [entry.path], newWindow: true }),
+            },
+          ]
         : [{ label: "Open With…", action: () => os.setOpenWith(entry.path) }]),
+      ...(entry.node.exec && !isTrusted(entry.node)
+        ? [{ label: "Run as a Program", action: () => runProgram(entry.path) }]
+        : []),
+      ...(elsewhere
+        ? [
+            {
+              label: "Open Item Location",
+              action: () => {
+                navigate(dirname(entry.path));
+                setSelected([entry.path]);
+              },
+            },
+          ]
+        : []),
+      ...(mime.startsWith("image/")
+        ? [
+            {
+              label: "Set as Background…",
+              action: () => {
+                setSetting("wallpaper", entry.node.content ?? "");
+                toast(windowId, "Background changed");
+              },
+            },
+          ]
+        : []),
+      ...(mime === "application/zip"
+        ? [
+            { label: "Extract", action: () => extractHere(entry.path) },
+            { label: "Extract to…", action: () => setTransfer({ paths: [entry.path], kind: "extract" }) },
+          ]
+        : []),
       "separator",
       { label: "Cut", shortcut: "Ctrl+X", action: () => os.setClipboard({ paths, cut: true }) },
       { label: "Copy", shortcut: "Ctrl+C", action: () => os.setClipboard({ paths, cut: false }) },
+      { label: "Move to…", action: () => setTransfer({ paths, kind: "move" }) },
+      { label: "Copy to…", action: () => setTransfer({ paths, kind: "copy" }) },
+      ...(isDir && clipboard
+        ? [{ label: "Paste Into Folder", action: () => void undoable(() => pasteInto(entry.path)) }]
+        : []),
+      "separator",
       { label: "Rename…", shortcut: "F2", disabled: paths.length > 1, action: () => startRename(entry.path) },
+      {
+        label: "Compress…",
+        disabled: elsewhere,
+        action: () => {
+          setSelected(paths);
+          setDialog("compress");
+        },
+      },
       { label: starred.includes(entry.path) ? "Unstar" : "Star", action: () => toggleStar(paths) },
+      { label: "Download to Your Computer", action: () => void download(paths) },
       "separator",
       { label: "Move to Trash", shortcut: "Delete", action: () => trashSelected(paths) },
       "separator",
-      { label: "Properties", shortcut: "Ctrl+I", action: () => setProperties(entry) },
+      { label: "Properties", shortcut: "Alt+Enter", action: () => setProperties(entry) },
     ];
   }
 
   const backgroundMenu = (): MenuItem[] => [
     { label: "New Folder…", shortcut: "Ctrl+Shift+N", disabled: !writable, action: () => setDialog("new-folder") },
-    { label: "New Document", disabled: !writable, action: createDocument },
+    newDocumentItem(createDocument, !writable),
     {
       label: "Paste",
       shortcut: "Ctrl+V",
@@ -339,36 +499,73 @@ function FilesView({
     ...(trashView
       ? [{ label: "Empty Trash…", disabled: !entries.length, action: () => setDialog("empty-trash") }]
       : []),
-    { label: "Open in Terminal", disabled: !writable, action: () => os.openApp("terminal", { args: [location] }) },
-    { label: "Show Hidden Files", shortcut: "Ctrl+H", checked: hidden, action: () => setHidden(!hidden) },
-    "separator",
-    ...(["name", "mtime", "size"] as const).map((key) => ({
-      label: { name: "Sort by Name", mtime: "Sort by Modification Date", size: "Sort by Size" }[key],
-      checked: sort.key === key,
-      action: () => setSort({ key, descending: sort.key === key ? !sort.descending : false }),
-    })),
+    ...(writable
+      ? [
+          { label: "Import from Your Computer…", action: importHere },
+          {
+            label: bookmarks.includes(location) ? "Remove from Bookmarks" : "Add to Bookmarks",
+            shortcut: "Ctrl+D",
+            action: toggleBookmark,
+          },
+          {
+            label: "Open in Terminal",
+            action: () => os.openApp("terminal", { args: [location], newWindow: true }),
+          },
+          "separator" as const,
+          { label: "Properties", action: () => fs[location] && setProperties(entryOf(location)) },
+        ]
+      : []),
   ];
 
-  /** Arrow keys move the selection; up/down jump a whole row in grid view. */
+  const entryOf = (path: string): Entry => ({ path, name: titleOf(path), node: fs[path]! });
+
+  /** The menu behind the view button's arrow: sort order, zoom and hidden files. */
+  const viewMenu = (): MenuItem[] => [
+    { label: "Sort", heading: true },
+    ...SORTS.map(([label, key, descending]) => ({
+      label,
+      checked: sort.key === key && sort.descending === descending,
+      action: () => setSort({ key, descending }),
+    })),
+    "separator",
+    { label: "Zoom In", shortcut: "Ctrl++", disabled: zoom === GRID_SIZES.length - 1, action: () => zoomBy(1) },
+    { label: "Zoom Out", shortcut: "Ctrl+−", disabled: zoom === 0, action: () => zoomBy(-1) },
+    "separator",
+    { label: "Show Hidden Files", shortcut: "Ctrl+H", checked: hidden, action: () => setHidden(!hidden) },
+  ];
+
+  /** Arrow keys move the selection (Shift extends it); up/down jump a whole row in grid view, Home/End to the ends. */
   function moveSelection(event: KeyboardEvent, key: string) {
     const listbox = (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[role=listbox]");
     const columns = view === "grid" && listbox ? getComputedStyle(listbox).gridTemplateColumns.split(" ").length : 1;
-    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key] ?? 0;
+    const step =
+      { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns, Home: -Infinity, End: Infinity }[key] ?? 0;
     const current = entries.findIndex((entry) => entry.path === selected.at(-1));
     const next = entries[Math.min(Math.max(current === -1 ? 0 : current + step, 0), entries.length - 1)];
     if (!next) return;
-    setSelected([next.path]);
+    if (event.shiftKey && selected.length) {
+      const anchor = entries.findIndex((entry) => entry.path === (selectionAnchor.current ?? selected[0]));
+      const target = entries.indexOf(next);
+      const range = entries.slice(Math.min(anchor, target), Math.max(anchor, target) + 1).map((entry) => entry.path);
+      selectionAnchor.current = entries[anchor]!.path;
+      // The end that moved stays last, so the next key press continues from there.
+      setSelected(target < anchor ? range.reverse() : range);
+    } else {
+      selectionAnchor.current = null;
+      setSelected([next.path]);
+    }
     listbox?.querySelector(`[data-path="${CSS.escape(next.path)}"]`)?.scrollIntoView({ block: "nearest" });
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    if (renaming || dialog || (event.target as HTMLElement).tagName === "INPUT") return;
+    if (renaming || dialog || transfer || /^(INPUT|SELECT)$/.test((event.target as HTMLElement).tagName)) return;
     const ctrl = event.ctrlKey || event.metaKey;
     if (!ctrl && !event.altKey && event.key.length === 1 && event.key !== " ") {
       setQuery(event.key); // type-ahead starts a search, like Nautilus
       return event.preventDefault();
     }
     const selectedEntries = entries.filter((entry) => selected.includes(entry.path));
+    const showProperties = () => selectedEntries[0] && setProperties(selectedEntries[0]);
     const shortcuts: Record<string, () => void> = {
       Delete: () => (event.shiftKey ? selected.length && setDialog("delete") : trashSelected()),
       F2: () => selected.length === 1 && !trashView && startRename(selected[0]!),
@@ -381,7 +578,10 @@ function FilesView({
       ...(!event.altKey &&
         !ctrl &&
         Object.fromEntries(
-          ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].map((key) => [key, () => moveSelection(event, key)]),
+          ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].map((key) => [
+            key,
+            () => moveSelection(event, key),
+          ]),
         )),
       ...(ctrl && {
         a: () => setSelected(entries.map((entry) => entry.path)),
@@ -389,6 +589,13 @@ function FilesView({
         x: () => selected.length && os.setClipboard({ paths: selected, cut: true }),
         v: () => writable && undoable(() => pasteInto(location)),
         h: () => setHidden(!hidden),
+        d: () => writable && toggleBookmark(),
+        "1": () => setView("list"),
+        "2": () => setView("grid"),
+        "0": () => setSetting("filesZoom", ZOOM_DEFAULT),
+        "+": () => zoomBy(1),
+        "=": () => zoomBy(1),
+        "-": () => zoomBy(-1),
         l: () => setEditingPath(true),
         f: () => setQuery(query === null ? "" : null),
         t: () => onNewTab(location),
@@ -399,12 +606,15 @@ function FilesView({
         Z: () => !redo() && toast(windowId, "Nothing to redo"),
         PageUp: () => onCycleTab(-1),
         PageDown: () => onCycleTab(1),
-        i: () => {
-          const entry = entries.find((item) => item.path === selected[0]);
-          if (entry) setProperties(entry);
-        },
+        i: showProperties,
       }),
-      ...(event.altKey && { ArrowLeft: () => go(-1), ArrowRight: () => go(1) }),
+      ...(event.altKey && {
+        ArrowLeft: () => go(-1),
+        ArrowRight: () => go(1),
+        ArrowUp: () => location.startsWith("/") && location !== "/" && navigate(dirname(location)),
+        Home: () => navigate(HOME),
+        Enter: showProperties,
+      }),
     };
     const action = shortcuts[event.key];
     if (!action) return;
@@ -449,17 +659,21 @@ function FilesView({
             >
               <ChevronRight className="size-4" />
             </button>
-          </HeaderSlot>
-          <HeaderSlot windowId={windowId} side="center">
             {query === null ? (
-              <PathBar location={location} editing={editingPath} setEditing={setEditingPath} onNavigate={navigate} />
+              <PathBar
+                location={location}
+                editing={editingPath}
+                setEditing={setEditingPath}
+                onNavigate={navigate}
+                onMenu={(button) => os.openPopover(button, backgroundMenu())}
+              />
             ) : (
               <input
                 autoFocus
                 aria-label="Search files"
                 placeholder={`Search ${titleOf(location) || "everywhere"}`}
                 value={query}
-                className="field w-[380px] max-w-full"
+                className="field min-w-0 flex-1"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") setQuery(null);
@@ -486,20 +700,52 @@ function FilesView({
               {view === "grid" ? <List className="size-4" /> : <Grid2x2 className="size-4" />}
             </button>
             <button
-              aria-label="Folder Menu"
-              title="Folder Menu"
-              className="btn btn-flat"
-              onClick={(e) => os.openPopover(e.currentTarget, backgroundMenu())}
+              aria-label="View Options"
+              title="View Options"
+              className="btn btn-flat -ml-1.5 !px-1"
+              onClick={(e) => os.openPopover(e.currentTarget, viewMenu())}
             >
-              <EllipsisVertical className="size-4" />
+              <ChevronDown className="size-3.5" />
             </button>
           </HeaderSlot>
         </>
       )}
       <div className="flex min-h-0 flex-1">
-        <Sidebar current={location} onNavigate={navigate} />
+        <Sidebar current={location} onNavigate={navigate} onNewTab={onNewTab} />
         <div className="relative flex min-w-0 flex-1 flex-col bg-view">
           {tabBar}
+          {query !== null && !trashView && !otherView && (
+            <div className="flex items-center gap-2 border-b border-line bg-header px-3 py-1.5 text-sm">
+              <label className="flex items-center gap-2">
+                What
+                <select
+                  className="field"
+                  value={filter.kind}
+                  onChange={(e) => setFilter({ ...filter, kind: e.target.value as Kind })}
+                >
+                  {Object.entries(KINDS).map(([kind, label]) => (
+                    <option key={kind} value={kind}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                When
+                <select
+                  className="field"
+                  value={filter.days}
+                  onChange={(e) => setFilter({ ...filter, days: Number(e.target.value) })}
+                >
+                  {AGES.map(([days, label]) => (
+                    <option key={days} value={days}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
           {trashView && entries.length > 0 && (
             <div className="flex items-center gap-2 border-b border-line bg-header px-3 py-2 text-sm">
               <span className="flex-1">Trash items are kept until you empty the Trash.</span>
@@ -522,8 +768,17 @@ function FilesView({
               trashView={trashView}
               sort={sort}
               onSort={(key) => setSort({ key, descending: sort.key === key && !sort.descending })}
+              zoom={zoom}
+              onZoom={zoomBy}
+              starred={starred}
+              onStar={(path) => toggleStar([path])}
+              dropInto={writable ? location : undefined}
+              showFolder={filtering || location === RECENT || location === STARRED}
               cut={clipboard?.cut ? clipboard.paths : []}
-              onSelect={setSelected}
+              onSelect={(paths) => {
+                selectionAnchor.current = null;
+                setSelected(paths);
+              }}
               onOpen={open}
               onRenameDone={() => {
                 setRenaming(null);
@@ -533,8 +788,13 @@ function FilesView({
               onBackgroundMenu={(e) => os.openMenu(e, backgroundMenu())}
             />
           ) : (
-            <div className="min-h-0 flex-1" onContextMenu={(e) => os.openMenu(e, backgroundMenu())}>
-              <EmptyState location={location} searching={!!query} />
+            <div
+              className="min-h-0 flex-1"
+              onContextMenu={(e) => os.openMenu(e, backgroundMenu())}
+              onDragOver={(e) => writable && acceptsPaths(e) && e.preventDefault()}
+              onDrop={(e) => writable && dropPaths(e, location)}
+            >
+              <EmptyState location={location} searching={filtering} />
             </div>
           )}
           {selectionInfo && (
@@ -548,30 +808,13 @@ function FilesView({
         </div>
       </div>
       {properties && (
-        <Dialog
-          title={properties.name}
-          onCancel={() => setProperties(null)}
-          actions={[]}
-          body={
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-left">
-              <dt>Type</dt>
-              <dd className="truncate text-fg">{properties.node.type === "dir" ? "Folder" : properties.node.mime}</dd>
-              <dt>Size</dt>
-              <dd className="text-fg">
-                {properties.node.type === "dir"
-                  ? `${entriesFor(fs, properties.path, { hidden: true, starred }).length} items`
-                  : formatSize(properties.node)}
-              </dd>
-              <dt>Location</dt>
-              <dd className="truncate text-fg">
-                {(properties.origin ? dirname(properties.origin) : dirname(properties.path)).replace(HOME, "~")}
-              </dd>
-              <dt>Modified</dt>
-              <dd className="text-fg">
-                {new Date(properties.node.mtime).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
-              </dd>
-            </dl>
-          }
+        <Properties
+          entry={properties}
+          onClose={() => setProperties(null)}
+          onOpenParent={(path) => {
+            setProperties(null);
+            navigate(path);
+          }}
         />
       )}
       {dialog === "new-folder" && (
@@ -582,6 +825,30 @@ function FilesView({
             if (path) setSelected([path]);
             root.current?.focus();
           }}
+        />
+      )}
+      {dialog === "compress" && (
+        <CompressDialog
+          paths={selected}
+          onDone={(name) => {
+            setDialog(null);
+            root.current?.focus();
+            if (!name) return;
+            void compress(selected, location, name).then(
+              (path) => path && reveal([path], `${quote(selected)} compressed`),
+            );
+          }}
+        />
+      )}
+      {transfer && (
+        <FilePicker
+          mode="folder"
+          title={
+            { move: "Select Move Destination", copy: "Select Copy Destination", extract: "Extract To" }[transfer.kind]
+          }
+          initialDir={writable ? location : HOME}
+          onCancel={() => setTransfer(null)}
+          onPick={transferTo}
         />
       )}
       {dialog === "delete" && (

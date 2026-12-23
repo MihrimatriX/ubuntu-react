@@ -1,7 +1,7 @@
 // Nautilus path bar: clickable breadcrumbs (Home-relative), or a text entry (Ctrl+L / click) that accepts
 // absolute, ~ or relative paths and reports "No such folder" errors.
 import { useState } from "react";
-import { Home } from "lucide-react";
+import { EllipsisVertical, Home } from "../../os/symbolic";
 import { HOME, TRASH, resolve } from "../../os/fs";
 import { notify, useOS } from "../../os/store";
 import { RECENT, STARRED } from "./entries";
@@ -19,9 +19,10 @@ type Props = {
   editing: boolean;
   setEditing: (editing: boolean) => void;
   onNavigate: (path: string) => void;
+  onMenu: (button: HTMLElement) => void;
 };
 
-export function PathBar({ location, editing, setEditing, onNavigate }: Props) {
+export function PathBar({ location, editing, setEditing, onNavigate, onMenu }: Props) {
   const [text, setText] = useState("");
   const inHome = location === HOME || location.startsWith(`${HOME}/`);
   const parts = inHome ? location.slice(HOME.length).split("/").filter(Boolean) : location.split("/").filter(Boolean);
@@ -56,14 +57,15 @@ export function PathBar({ location, editing, setEditing, onNavigate }: Props) {
           if (e.key === "Enter") submit();
           if (e.key === "Escape") setEditing(false);
         }}
-        className="field w-[420px] max-w-full"
+        className="field min-w-0 flex-1"
       />
     );
   }
 
   return (
     <div
-      className="flex h-[34px] min-w-0 items-center gap-0.5 rounded-md bg-hover px-1 text-sm"
+      data-pathbar
+      className="flex h-[34px] min-w-0 flex-1 items-center gap-0.5 rounded-md bg-hover px-1 text-sm"
       onClick={(e) => e.target === e.currentTarget && setEditing(true)}
     >
       {SPECIAL[location] ? (
@@ -82,6 +84,14 @@ export function PathBar({ location, editing, setEditing, onNavigate }: Props) {
           </span>
         ))
       )}
+      <button
+        aria-label="Folder Menu"
+        title="Folder Menu"
+        className="ml-auto grid size-7 shrink-0 place-items-center rounded hover:bg-hover"
+        onClick={(e) => onMenu(e.currentTarget)}
+      >
+        <EllipsisVertical className="size-4" />
+      </button>
     </div>
   );
 }

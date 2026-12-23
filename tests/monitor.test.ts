@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import {
   formatBytes,
+  formatRate,
   pidOf,
   processes,
+  processTree,
   sortProcesses,
   visibleProcesses,
   walkStep,
@@ -63,4 +65,30 @@ test("formatBytes uses GNOME's decimal units", () => {
   expect(formatBytes(1500)).toBe("1.5 kB");
   expect(formatBytes(312.6 * 1024 * 1024)).toBe("327.8 MB");
   expect(formatBytes(7.7e9)).toBe("7.7 GB");
+});
+
+test("the process tree puts children under their parent and starts a branch where the parent is hidden", () => {
+  const all = sortProcesses(
+    processes([win("files-1", "files"), win("terminal-1", "terminal")], empty(), 0),
+    "pid",
+    false,
+  );
+  const path = (name: string, rows = processTree(all, new Set())) => rows.find(({ proc }) => proc.name === name)!;
+  expect(processTree(all, new Set())[0]).toMatchObject({ depth: 0, children: true, proc: { pid: 1 } });
+  expect(path("gnome-shell").depth).toBe(2);
+  expect(path("nautilus").depth).toBe(3);
+  expect(path("gnome-terminal-server").depth).toBe(2);
+  expect(processTree(all, new Set())).toHaveLength(all.length);
+  // Collapsing the root leaves only it; "My Processes" hides it, so the user's systemd leads.
+  expect(processTree(all, new Set([1]))).toHaveLength(1);
+  const mine = processTree(visibleProcesses(all, "mine", ""), new Set());
+  expect(mine[0]).toMatchObject({ depth: 0, proc: { pid: 1801 } });
+});
+
+test("IEC units and rates in bits", () => {
+  expect(formatBytes(1024 ** 2 * 1.5, true)).toBe("1.5 MiB");
+  expect(formatBytes(1000, true)).toBe("1000 bytes");
+  expect(formatRate(1500)).toBe("1.5 kB/s");
+  expect(formatRate(1500, true)).toBe("12.0 kbit/s");
+  expect(formatRate(10, true)).toBe("80 bit/s");
 });

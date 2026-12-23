@@ -1,6 +1,6 @@
 // Small pieces the Clocks pages share.
 import { useEffect, useState } from "react";
-import { Minus, Plus } from "lucide-react";
+import { Minus, Plus } from "../../os/symbolic";
 
 /** What every page gets from the window: whether its "+" dialog is open. */
 export type PageProps = { adding: boolean; setAdding: (adding: boolean) => void };

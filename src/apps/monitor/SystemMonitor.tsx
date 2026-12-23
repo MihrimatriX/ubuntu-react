@@ -1,8 +1,8 @@
 // GNOME System Monitor 46: Processes, Resources and File Systems in an AdwViewSwitcher. One sampler here
-// ticks every second and feeds both the process table and the history graphs (see model.ts for where each
-// number comes from).
+// ticks at the chosen interval and feeds both the process table and the history graphs (see model.ts for where
+// each number comes from).
 import { useEffect, useRef, useState } from "react";
-import { Cpu, HardDrive, List, Search } from "lucide-react";
+import { Cpu, HardDrive, List, Search } from "../../os/symbolic";
 import { useOS } from "../../os/store";
 import { HeaderButton, MainMenu, ViewSwitcher, type ShortcutGroup } from "../../shell/adw";
 import { HeaderSlot } from "../../shell/chrome";
@@ -11,6 +11,7 @@ import { bytesReceived, DAEMONS, pidOf, SAMPLES, walkStep, type ProcState, type 
 import { Processes } from "./processes";
 import { Resources, type History } from "./resources";
 import { FileSystems } from "./filesystems";
+import { Preferences } from "./preferences";
 
 export { walkStep };
 
@@ -33,6 +34,13 @@ const SHORTCUTS: ShortcutGroup[] = [
       ["Alt+Enter", "Show process properties"],
     ],
   },
+  {
+    title: "View",
+    shortcuts: [
+      ["Ctrl+D", "Show dependencies"],
+      ["Ctrl+,", "Preferences"],
+    ],
+  },
   { title: "Tabs", shortcuts: TABS.map(({ label }, index) => [`Alt+${index + 1}`, `Go to ${label}`]) },
 ];
 
@@ -51,7 +59,11 @@ export default function SystemMonitor({ windowId }: AppProps) {
   const [tab, setTab] = useState<Tab>("processes");
   const [filter, setFilter] = useState<ViewFilter>("mine");
   const [searching, setSearching] = useState(false);
-  const cores = Math.min(Math.max(navigator.hardwareConcurrency || 4, 1), 16);
+  const [preferences, setPreferences] = useState(false);
+  const interval = useOS((state) => state.settings.monitorInterval);
+  const tree = useOS((state) => state.settings.monitorTree);
+  const toggleTree = () => useOS.getState().setSetting("monitorTree", !tree);
+  const cores = navigator.hardwareConcurrency || 4;
   const [history, setHistory] = useState<History>(() => ({
     cpu: Array.from({ length: cores }, () => warmUp(6, 1, 18)),
     memory: warmUp(32, 30, 34),
@@ -73,9 +85,9 @@ export default function SystemMonitor({ windowId }: AppProps) {
     let last = performance.now();
     let lastReceived = bytesReceived();
     const tick = () => {
-      // Main-thread lag beyond the 1 s period: a real (if rough) sign of how busy the page is.
+      // Main-thread lag beyond the interval: a real (if rough) sign of how busy the page is.
       const now = performance.now();
-      const lag = Math.max(0, now - last - 1000);
+      const lag = Math.max(0, now - last - interval * 1000);
       last = now;
       const windows = useOS.getState().windows;
       const load = windows.length * 3 + Math.min(40, lag / 10);
@@ -91,8 +103,8 @@ export default function SystemMonitor({ windowId }: AppProps) {
           walkStep(current.memory.at(-1)!, 28 + windows.length, 34 + windows.length * 2),
         ],
         swap: [...current.swap.slice(1), walkStep(current.swap.at(-1)!, 0.2, 0.8)],
-        received: [...current.received.slice(1), receivedNow],
-        sent: [...current.sent.slice(1), sentNow],
+        received: [...current.received.slice(1), receivedNow / interval],
+        sent: [...current.sent.slice(1), sentNow / interval],
         totalReceived: received,
         totalSent: current.totalSent + sentNow,
       }));
@@ -114,9 +126,9 @@ export default function SystemMonitor({ windowId }: AppProps) {
         return { ...current, cpu };
       });
     };
-    const interval = setInterval(tick, 1000);
-    return () => clearInterval(interval);
-  }, []);
+    const timer = setInterval(tick, interval * 1000);
+    return () => clearInterval(timer);
+  }, [interval]);
 
   useEffect(() => {
     root.current?.focus();
@@ -125,6 +137,8 @@ export default function SystemMonitor({ windowId }: AppProps) {
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.altKey && /^[1-3]$/.test(event.key)) setTab(TABS[Number(event.key) - 1]!.id);
     else if (event.ctrlKey && event.key.toLowerCase() === "f" && tab === "processes") setSearching(true);
+    else if (event.ctrlKey && event.key.toLowerCase() === "d" && tab === "processes") toggleTree();
+    else if (event.ctrlKey && event.key === ",") setPreferences(true);
     else return;
     event.preventDefault();
   };
@@ -148,30 +162,44 @@ export default function SystemMonitor({ windowId }: AppProps) {
         windowId={windowId}
         appId="system-monitor"
         shortcuts={SHORTCUTS}
-        items={(
-          [
-            ["active", "Active Processes"],
-            ["all", "All Processes"],
-            ["mine", "My Processes"],
-          ] as const
-        ).map(([id, label]) => ({
-          label,
-          checked: filter === id,
-          disabled: tab !== "processes",
-          action: () => setFilter(id),
-        }))}
+        items={[
+          ...(
+            [
+              ["active", "Active Processes"],
+              ["all", "All Processes"],
+              ["mine", "My Processes"],
+            ] as const
+          ).map(([id, label]) => ({
+            label,
+            checked: filter === id,
+            disabled: tab !== "processes",
+            action: () => setFilter(id),
+          })),
+          "separator",
+          {
+            label: "Show Dependencies",
+            shortcut: "Ctrl+D",
+            checked: tree,
+            disabled: tab !== "processes",
+            action: toggleTree,
+          },
+          "separator",
+          { label: "Preferences", shortcut: "Ctrl+,", action: () => setPreferences(true) },
+        ]}
       />
       {tab === "processes" && (
         <Processes
           filter={filter}
+          tree={tree}
           searching={searching}
           setSearching={setSearching}
           procState={procState}
           setProcState={setProcState}
         />
       )}
-      {tab === "resources" && <Resources history={history} />}
+      {tab === "resources" && <Resources history={history} seconds={SAMPLES * interval} />}
       {tab === "filesystems" && <FileSystems />}
+      {preferences && <Preferences onClose={() => setPreferences(false)} />}
     </div>
   );
 }

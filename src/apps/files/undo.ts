@@ -27,6 +27,9 @@ export function record(before: Fs): boolean {
   return true;
 }
 
+export const canUndo = () => undoStack.length > 0 && fs() === undoStack.at(-1)!.after;
+export const canRedo = () => redoStack.length > 0 && fs() === redoStack.at(-1)!.before;
+
 export function undo(): boolean {
   const step = undoStack.at(-1);
   if (!step || fs() !== step.after) return false;

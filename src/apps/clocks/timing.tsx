@@ -2,7 +2,7 @@
 // timers you can pause, reset, name and remove). Both read their state from model.ts, so they keep going
 // while another section is shown.
 import { useState } from "react";
-import { Pause, Play, RotateCcw, X } from "lucide-react";
+import { Pause, Play, Refresh, X } from "../../os/symbolic";
 import { Dialog } from "../../shell/chrome";
 import {
   formatCountdown,
@@ -179,7 +179,7 @@ function TimerRow({ timer }: { timer: RunningTimer }) {
           disabled={left === timer.total && !running}
           onClick={() => timers.reset(timer.id)}
         >
-          <RotateCcw className="size-4" />
+          <Refresh className="size-4" />
         </button>
         <button
           aria-label={running ? "Pause" : done ? "Restart" : "Start"}

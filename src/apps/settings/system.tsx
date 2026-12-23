@@ -4,10 +4,10 @@ import { useState, type FC } from "react";
 import { useOS } from "../../os/store";
 import { APPS } from "../registry";
 import { Dialog } from "../../shell/chrome";
-import { About } from "./pages";
 import { AppDetails } from "./more-pages";
-import { DateTime } from "./system-pages";
-import { Group, NavRow, Row, Switch, useNav } from "./widgets";
+import { About, KeyboardShortcuts } from "./pages";
+import { DateTime, NightLight } from "./system-pages";
+import { Group, NavRow, Row, Switch, useFlag, useNav } from "./widgets";
 
 const SYSTEM_PAGES: [id: string, label: string, subtitle: string, page: FC][] = [
   ["region", "Region & Language", "Language and formats", Region],
@@ -20,6 +20,8 @@ const SYSTEM_PAGES: [id: string, label: string, subtitle: string, page: FC][] = 
 
 /** "panel/sub" → sub-page, for every panel that has them. */
 export const SUBPAGES: Record<string, { label: string; page: FC }> = {
+  "displays/night-light": { label: "Night Light", page: NightLight },
+  "keyboard/shortcuts": { label: "Keyboard Shortcuts", page: KeyboardShortcuts },
   ...Object.fromEntries(SYSTEM_PAGES.map(([id, label, , page]) => [`system/${id}`, { label, page }])),
   ...Object.fromEntries(
     // Apps › <app id>
@@ -67,7 +69,7 @@ function Region() {
 
 function Users() {
   const name = useOS((state) => state.settings.deviceName);
-  const [autoLogin, setAutoLogin] = useState(false);
+  const [autoLogin, setAutoLogin] = useFlag("autoLogin");
   const [dialog, setDialog] = useState(false);
   return (
     <>
@@ -104,8 +106,8 @@ function Users() {
 }
 
 function RemoteDesktop() {
-  const [sharing, setSharing] = useState(false);
-  const [login, setLogin] = useState(false);
+  const [sharing, setSharing] = useFlag("desktopSharing");
+  const [login, setLogin] = useFlag("remoteLogin");
   return (
     <>
       <Group title="Desktop Sharing" description="Share this desktop with another device">
@@ -123,7 +125,7 @@ function RemoteDesktop() {
 }
 
 function SecureShell() {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useFlag("ssh");
   const name = useOS((state) => state.settings.deviceName);
   return (
     <Group description="Allow remote connections to this computer using the Secure Shell protocol">

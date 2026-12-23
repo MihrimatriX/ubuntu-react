@@ -1,6 +1,6 @@
-// Keyboard-driven popups. Alt+Tab: an icon strip of this workspace's windows in most-recently-used order;
+// Keyboard-driven popups. Alt+Tab: an icon strip of the windows in most-recently-used order;
 // keyboard.ts moves the selection and releasing Alt focuses it. OSD: the volume/brightness level pill.
-import { Sun, Volume2, VolumeX } from "lucide-react";
+import { Sun, Volume2, VolumeX } from "../os/symbolic";
 import { appById } from "../apps/registry";
 import { switcherWindows } from "../os/keyboard";
 import { useOS } from "../os/store";
@@ -8,6 +8,7 @@ import { useOS } from "../os/store";
 /** GNOME OSD: a pill near the bottom with an icon and a level bar, shown by the volume/brightness keys. */
 export function Osd() {
   const osd = useOS((state) => state.osd);
+  const loudest = useOS((state) => (state.settings.overamplify ? 150 : 100));
   if (!osd) return null;
   const icon = osd.kind === "brightness" ? <Sun /> : osd.value ? <Volume2 /> : <VolumeX />;
   return (
@@ -18,7 +19,10 @@ export function Osd() {
     >
       {icon}
       <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
-        <span className="block h-full rounded-full bg-white" style={{ width: `${osd.value}%` }} />
+        <span
+          className="block h-full rounded-full bg-white"
+          style={{ width: `${(osd.value / (osd.kind === "volume" ? loudest : 100)) * 100}%` }}
+        />
       </span>
     </div>
   );

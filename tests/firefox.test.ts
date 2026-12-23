@@ -1,14 +1,21 @@
 import { expect, test } from "bun:test";
 import {
   HOME_URL,
-  SEARCH_URL,
+  DEFAULT_BOOKMARKS,
+  ENGINES,
   displayUrl,
+  filePathOf,
+  fileUrl,
   isBlocked,
   normalizeUrl,
   securityOf,
+  suggest,
   zoomStep,
 } from "../src/apps/firefox/url";
+import { localTarget } from "../src/apps/firefox/local";
 import { reorder } from "../src/shell/chrome";
+
+const SEARCH_URL = ENGINES.duckduckgo!.url;
 
 test("normalizeUrl: URLs, bare hosts and searches", () => {
   expect(normalizeUrl("")).toBe(HOME_URL);
@@ -48,4 +55,32 @@ test("reorder moves a tab to the drop index", () => {
   expect(reorder(tabs, 1, 2).map((tab) => tab.id)).toEqual([2, 3, 1]);
   expect(reorder(tabs, 3, 0).map((tab) => tab.id)).toEqual([3, 1, 2]);
   expect(reorder(tabs, 2, 1)).toBe(tabs);
+});
+
+test("files have addresses, and links between local pages resolve to files", () => {
+  expect(normalizeUrl("~/My Site/index.html")).toBe("file:///home/ubuntu/My%20Site/index.html");
+  expect(filePathOf(fileUrl("/home/ubuntu/My Site/a.html"))).toBe("/home/ubuntu/My Site/a.html");
+  expect(filePathOf("https://example.com")).toBeNull();
+  expect(securityOf("file:///etc/hosts")).toBe("local");
+  const page = "/home/ubuntu/site/index.html";
+  expect(localTarget(page, "pages/about.html?x=1#top")).toBe("/home/ubuntu/site/pages/about.html");
+  expect(localTarget(page, "../a%20b.css")).toBe("/home/ubuntu/a b.css");
+  for (const web of ["https://example.com", "//cdn.example.com/x.js", "#top", "mailto:a@b.c"])
+    expect(localTarget(page, web)).toBeNull();
+});
+
+test("the address bar suggests the typed text first, then tabs, bookmarks and history once each", () => {
+  const history = [
+    { title: "example.com", url: "https://example.com" },
+    { title: "Wiki", url: "https://wiki.ubuntu.com" },
+  ];
+  const tabs = [{ id: 7, title: "example.com", url: "https://example.com" }];
+  const options = { tabs, history, bookmarks: DEFAULT_BOOKMARKS, engine: "wikipedia" };
+  expect(suggest("", options).map((row) => row.kind)).toEqual(["history", "history"]);
+  expect(suggest("exam", options)).toEqual([
+    { kind: "search", title: "exam", url: `${ENGINES.wikipedia!.url}exam` },
+    { kind: "tab", title: "example.com", url: "https://example.com", tab: 7 },
+  ]);
+  expect(suggest("example.com", options)[0]).toMatchObject({ kind: "visit", url: "https://example.com" });
+  expect(suggest("ubuntu wiki", options).map((row) => row.kind)).toEqual(["search", "bookmark", "bookmark"]);
 });

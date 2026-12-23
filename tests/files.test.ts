@@ -28,10 +28,20 @@ test("sortEntries keeps folders first and sorts naturally", () => {
   let fs = seedFs();
   for (const name of ["file10.txt", "file2.txt"]) fs = write(fs, `${HOME}/${name}`, "");
   const sorted = names(sortEntries(entriesFor(fs, HOME, opts), "name", false));
-  expect(sorted.slice(0, 6)).toEqual(["Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos"]);
-  expect(sorted.slice(6)).toEqual(["file2.txt", "file10.txt", "README.txt"]);
+  expect(sorted.slice(0, 8)).toEqual(["Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos"]); // prettier-ignore
+  expect(sorted.slice(8)).toEqual(["file2.txt", "file10.txt", "README.txt"]);
   const reversed = names(sortEntries(entriesFor(fs, HOME, opts), "name", true));
   expect([reversed[0], reversed.at(-1)]).toEqual(["Videos", "file2.txt"]);
+});
+
+test("sorting by type groups files of a kind, and search filters by kind and age", () => {
+  let fs = seedFs();
+  for (const name of ["b.png", "a.zip", "c.png"]) fs = write(fs, `${HOME}/Music/${name}`, "x");
+  const music = `${HOME}/Music`;
+  expect(names(sortEntries(entriesFor(fs, music, opts), "type", false))).toEqual(["b.png", "c.png", "a.zip"]);
+  expect(names(searchEntries(fs, music, "", opts, { kind: "pictures", days: 0 }))).toEqual(["b.png", "c.png"]);
+  fs = { ...fs, [`${music}/b.png`]: { ...fs[`${music}/b.png`]!, mtime: Date.now() - 3 * 86_400_000 } };
+  expect(names(searchEntries(fs, music, "", opts, { kind: "pictures", days: 1 }))).toEqual(["c.png"]);
 });
 
 test("nextSelection: click, ctrl toggle, shift range", () => {

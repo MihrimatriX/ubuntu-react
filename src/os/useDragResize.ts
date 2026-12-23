@@ -1,7 +1,7 @@
 // Pointer-driven window move/resize. setPointerCapture keeps events flowing outside the element; during a
 // drag only the CSS transform changes (resize writes size directly) — zero React renders — and the final
 // rect is committed to the store on pointerup. Dragging a snapped window first restores its normal size.
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   clampRect,
   resizeRect,
@@ -30,6 +30,11 @@ type Options = {
 
 const DRAG_THRESHOLD = 4;
 
+/** What a gesture needs from the event that starts it, React's or the browser's own. */
+type Press = Pick<PointerEvent, "button" | "pointerId" | "clientX" | "clientY" | "target" | "currentTarget"> & {
+  stopPropagation: () => void;
+};
+
 export function applyRect(el: HTMLElement, rect: Rect, offsetX = 0) {
   Object.assign(el.style, {
     left: `${rect.x + offsetX}px`,
@@ -42,6 +47,8 @@ export function applyRect(el: HTMLElement, rect: Rect, offsetX = 0) {
 
 /** Title-bar elements that keep their own clicks: no drag, double-click or window menu starts on them. */
 export const CONTROLS = "button, input, textarea, select, a, [role=tab]";
+/** Parts of an app that move the window like its title bar: a browser's toolbar, or its only tab. */
+export const GRIP = "[data-grip]";
 
 /**
  * Calls move(dx, dy) for each pointermove once the pointer has travelled `threshold` px, and end() on release
@@ -49,7 +56,7 @@ export const CONTROLS = "button, input, textarea, select, a, [role=tab]";
  * clicks on header widgets (path bar, tabs) would never reach them.
  */
 export function track(
-  event: ReactPointerEvent,
+  event: Press,
   threshold: number,
   move: (dx: number, dy: number, e: PointerEvent) => void,
   end: () => void,
@@ -90,13 +97,15 @@ export function useDragResize(ref: RefObject<HTMLElement | null>, options: Optio
     requestAnimationFrame(() => delete el.dataset.gesture);
   };
 
-  function startDrag(event: ReactPointerEvent) {
+  function startDrag(event: Press) {
     const el = ref.current;
-    if (!el || event.button !== 0 || (event.target as HTMLElement).closest(CONTROLS)) return;
+    const control = (event.target as HTMLElement).closest(CONTROLS);
+    if (!el || event.button !== 0 || (control && !control.matches(GRIP))) return;
     const opts = latest.current;
     let base = opts.displayed;
     let last = base;
     let zone: Zone = null;
+    const { edgeTiling } = useOS.getState().settings;
     track(
       event,
       DRAG_THRESHOLD,
@@ -108,7 +117,7 @@ export function useDragResize(ref: RefObject<HTMLElement | null>, options: Optio
         el.dataset.gesture = "drag";
         last = clampRect({ ...base, x: base.x + dx, y: base.y + dy }, opts.area);
         el.style.transform = `translate(${last.x - base.x}px, ${last.y - base.y}px)`;
-        const nextZone = snapZone({ x: e.clientX, y: e.clientY }, opts.area);
+        const nextZone = edgeTiling ? snapZone({ x: e.clientX, y: e.clientY }, opts.area) : null;
         if (nextZone !== zone) {
           zone = nextZone;
           opts.onPreview(zone);
@@ -121,7 +130,7 @@ export function useDragResize(ref: RefObject<HTMLElement | null>, options: Optio
     );
   }
 
-  function startResize(edge: Edge, event: ReactPointerEvent) {
+  function startResize(edge: Edge, event: Press) {
     const el = ref.current;
     if (!el || event.button !== 0) return;
     event.stopPropagation();

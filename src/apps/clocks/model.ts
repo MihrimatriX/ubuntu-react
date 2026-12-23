@@ -1,9 +1,10 @@
 // GNOME Clocks' data, independent of the window: world-clock helpers, running timers (a small store, so they
-// keep counting after the window closes, like Clocks running in the background) and the watcher that rings
-// alarms and finished timers with a notification. The desktop mounts useClockWatcher() once.
+// keep counting after the window closes, like Clocks running in the background), the ringing alarm, and the watcher
+// that sets off alarms and finished timers. The desktop mounts useClockWatcher() once.
 import { useEffect } from "react";
 import { create } from "zustand";
 import { ICONS } from "../../os/icons";
+import { chime, ring } from "../../os/sound";
 import { notify, useOS, type Alarm } from "../../os/store";
 
 export const cityOf = (zone: string) => zone.split("/").pop()!.replace(/_/g, " ");
@@ -93,6 +94,61 @@ export function alarmDue(alarm: Alarm, at: Date): boolean {
   );
 }
 
+/** The choices for how long an alarm rings and how long Snooze waits, in minutes. */
+export const DURATIONS = [1, 5, 10, 15, 20, 30];
+export const RING_MINUTES = 5;
+export const SNOOZE_MINUTES = 10;
+const MINUTE = 60_000;
+
+const patchAlarm = (id: number, patch: Partial<Alarm>) => {
+  const { settings, setSetting } = useOS.getState();
+  setSetting(
+    "clocksAlarms",
+    settings.clocksAlarms.map((alarm) => (alarm.id === id ? { ...alarm, ...patch } : alarm)),
+  );
+};
+
+/** The alarm that is ringing now: Clocks shows it instead of its pages, and a notification offers the same buttons. */
+export const useRinging = create<{ alarm: Alarm | null }>(() => ({ alarm: null }));
+let silence: (() => void) | undefined;
+
+export const ringing = {
+  start(alarm: Alarm) {
+    ringing.stop();
+    const { clock24 } = useOS.getState().settings;
+    // One-off alarms switch themselves off once they have rung, as in GNOME Clocks.
+    patchAlarm(alarm.id, { snoozedUntil: undefined, enabled: alarm.days.length > 0 });
+    const note = notify({
+      title: alarm.name || "Alarm",
+      body: formatTime(alarm.hour, alarm.minute, clock24),
+      icon: ICONS.clocks,
+      urgent: true,
+      actions: [
+        { label: "Snooze", run: () => ringing.snooze() },
+        { label: "Stop", run: () => ringing.stop() },
+      ],
+    });
+    const stopSound = ring();
+    const giveUp = setTimeout(() => ringing.stop(), (alarm.ring ?? RING_MINUTES) * MINUTE);
+    silence = () => {
+      stopSound();
+      clearTimeout(giveUp);
+      useOS.getState().removeNote(note);
+    };
+    useRinging.setState({ alarm });
+  },
+  stop() {
+    silence?.();
+    silence = undefined;
+    useRinging.setState({ alarm: null });
+  },
+  snooze() {
+    const { alarm } = useRinging.getState();
+    ringing.stop();
+    if (alarm) patchAlarm(alarm.id, { snoozedUntil: Date.now() + (alarm.snooze ?? SNOOZE_MINUTES) * MINUTE });
+  },
+};
+
 export type RunningTimer = { id: number; total: number; endsAt: number | null; left: number; name: string };
 
 export const useTimers = create<{ timers: RunningTimer[] }>(() => ({ timers: [] }));
@@ -136,40 +192,17 @@ export function useClockWatcher() {
     let lastMinute = -1;
     const tick = () => {
       const now = new Date();
+      const alarms = useOS.getState().settings.clocksAlarms;
       const minute = Math.floor(now.getTime() / 60_000);
       if (minute !== lastMinute) {
         lastMinute = minute;
-        const { settings, setSetting } = useOS.getState();
-        for (const alarm of settings.clocksAlarms.filter((candidate) => alarmDue(candidate, now))) {
-          notify({
-            title: alarm.name || "Alarm",
-            body: formatTime(alarm.hour, alarm.minute, settings.clock24),
-            icon: ICONS.clocks,
-            action: {
-              label: "Snooze",
-              run: () => {
-                const later = new Date(Date.now() + 10 * 60_000);
-                const snoozed: Alarm = {
-                  id: Date.now(),
-                  hour: later.getHours(),
-                  minute: later.getMinutes(),
-                  name: `${alarm.name || "Alarm"} (snoozed)`,
-                  days: [],
-                  enabled: true,
-                };
-                setSetting("clocksAlarms", [...useOS.getState().settings.clocksAlarms, snoozed]);
-              },
-            },
-          });
-          // One-off alarms switch themselves off after ringing, as in GNOME Clocks.
-          if (!alarm.days.length)
-            setSetting(
-              "clocksAlarms",
-              useOS
-                .getState()
-                .settings.clocksAlarms.map((other) => (other.id === alarm.id ? { ...other, enabled: false } : other)),
-            );
-        }
+        for (const alarm of alarms.filter((candidate) => alarmDue(candidate, now))) ringing.start(alarm);
+      }
+      for (const alarm of alarms) {
+        if (!alarm.snoozedUntil || alarm.snoozedUntil > now.getTime()) continue;
+        // A snooze that ran out while this page was closed is over.
+        if (now.getTime() - alarm.snoozedUntil > MINUTE) patchAlarm(alarm.id, { snoozedUntil: undefined });
+        else ringing.start(alarm);
       }
       for (const timer of useTimers.getState().timers) {
         if (!timer.endsAt || timer.endsAt > Date.now()) continue;
@@ -177,6 +210,7 @@ export function useClockWatcher() {
           timers: timers.map((other) => (other.id === timer.id ? { ...other, endsAt: null, left: 0 } : other)),
         }));
         notify({ title: "Time is up!", body: timer.name || "Timer has elapsed", icon: ICONS.clocks });
+        chime();
       }
     };
     const interval = setInterval(tick, 500);

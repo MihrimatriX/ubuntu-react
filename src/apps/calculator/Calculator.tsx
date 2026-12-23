@@ -1,30 +1,35 @@
-// GNOME Calculator 46: a mode menu (Basic, Advanced, Financial, Programming) at the start of the header bar,
-// the history above an editable equation entry, and the mode's keypads. The window resizes to fit each
-// mode as GNOME's does. Math comes from lib/calc (floating point, or BigInt in Programming mode).
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, X } from "lucide-react";
+// GNOME Calculator 46: a mode menu (Basic, Advanced, Financial, Programming, Keyboard) at the start of the header bar,
+// the history above an editable equation entry, and the mode's keypads. The window resizes to fit each mode as GNOME's
+// does. Math comes from lib/calc (floating point, or BigInt in Programming mode); equations may also assign variables
+// ("x = 5") and convert units ("5 km in mi", lib/convert).
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown } from "../../os/symbolic";
 import {
   CalcError,
   evaluate,
   evaluateInteger,
   formatInteger,
   formatNumber,
+  parseAssignment,
   type AngleUnit,
   type Base,
 } from "../../lib/calc";
+import { convert, parseConversion } from "../../lib/convert";
 import type { FinancialFunction } from "../../lib/finance";
 import { useOS, type Settings } from "../../os/store";
 import { Dialog, HeaderSlot } from "../../shell/chrome";
-import { MainMenu, PrefGroup, PrefRow, type ShortcutGroup } from "../../shell/adw";
+import { MainMenu, PreferencesDialog, PrefGroup, PrefRow, type ShortcutGroup } from "../../shell/adw";
 import type { AppProps } from "../registry";
+import { Converter } from "./converter";
 import { AdvancedKeypad, BASE_NAMES, BasicKeypad, BitPanel, FinancialKeypad, ProgrammingKeypad } from "./keypads";
 
 type Mode = Settings["calcMode"];
 const MODES: Record<Mode, { label: string; key: string; size: { w: number; h: number } }> = {
   basic: { label: "Basic", key: "B", size: { w: 360, h: 560 } },
-  advanced: { label: "Advanced", key: "A", size: { w: 700, h: 560 } },
+  advanced: { label: "Advanced", key: "A", size: { w: 700, h: 600 } },
   financial: { label: "Financial", key: "F", size: { w: 640, h: 560 } },
   programming: { label: "Programming", key: "P", size: { w: 720, h: 660 } },
+  keyboard: { label: "Keyboard", key: "K", size: { w: 420, h: 480 } },
 };
 
 const SHORTCUTS: ShortcutGroup[] = [
@@ -40,6 +45,8 @@ const SHORTCUTS: ShortcutGroup[] = [
       ["*", "Multiply (×)"],
       ["/", "Divide (÷)"],
       ["^", "Exponent"],
+      ["x = 5", "Store a variable"],
+      ["5 km in mi", "Convert units"],
     ],
   },
   { title: "General", shortcuts: [["Ctrl+,", "Preferences"]] },
@@ -49,9 +56,10 @@ const SYMBOL_KEYS: Record<string, string> = { "*": "×", "/": "÷", "-": "−" }
 /** After a result, these continue the calculation; anything else starts a new one. */
 const CONTINUES = /^[\s×÷−+^!%²]|^ mod |^[∧∨⊻<>]/;
 
-type HistoryItem = { expression: string; result: string };
+/** `unit` is what a conversion's result is measured in. */
+type HistoryItem = { expression: string; result: string; unit?: string };
 
-export default function Calculator({ windowId }: AppProps) {
+export default function Calculator({ windowId, args }: AppProps) {
   const settings = useOS((state) => state.settings);
   const setSetting = useOS((state) => state.setSetting);
   const mode = settings.calcMode;
@@ -112,16 +120,26 @@ export default function Calculator({ windowId }: AppProps) {
     if (!input.trim()) return;
     try {
       let result: string;
+      let unit: string | undefined;
       if (programming) {
         const value = evaluateInteger(input, { base, wordSize: settings.calcWordSize, ans: answer.int });
         result = formatInteger(value, base);
         setAnswer({ float: Number(value), int: value });
       } else {
-        const value = evaluate(input, { angle: settings.calcAngle, ans: answer.float });
+        const compute = (text: string) =>
+          evaluate(text, { angle: settings.calcAngle, ans: answer.float, variables: settings.calcVariables });
+        const conversion = parseConversion(input);
+        const assignment = conversion ? null : parseAssignment(input);
+        let value = compute(conversion?.value ?? assignment?.value ?? input);
+        if (conversion) {
+          value = convert(value, conversion.from, conversion.to);
+          unit = conversion.to.symbol;
+        }
+        if (assignment) setSetting("calcVariables", { ...settings.calcVariables, [assignment.name]: value });
         result = formatNumber(value);
         setAnswer({ float: value, int: Number.isInteger(value) ? BigInt(value) : 0n });
       }
-      setHistory((current) => [...current, { expression: input, result }].slice(-100));
+      setHistory((current) => [...current, { expression: input, result, unit }].slice(-100));
       // Select the result: typing a digit replaces it, an operator continues from it (see insert()).
       setExpression(result, result.length, 0);
       setEvaluated(true);
@@ -130,6 +148,16 @@ export default function Calculator({ windowId }: AppProps) {
       setError(caught.message);
     }
   }
+
+  // An equation handed over by the Activities search: show it with its result.
+  const receive = useEffectEvent((text: string) => {
+    if (programming) setMode("basic");
+    setExpression(text);
+    calculate();
+  });
+  useEffect(() => {
+    if (args?.[0]) receive(args[0]);
+  }, [args]);
 
   /** Inserts at the caret (or over the selection), as typing into GNOME's equation entry does. */
   function insert(text: string) {
@@ -156,7 +184,9 @@ export default function Calculator({ windowId }: AppProps) {
     if (event.ctrlKey && !event.shiftKey && modeKey) setMode(modeKey[0] as Mode);
     else if (event.ctrlKey && event.key === ",") setPrefsOpen(true);
     else if (event.ctrlKey || event.altKey || event.metaKey) return;
-    else if (event.key === "Enter" || event.key === "=") calculate();
+    else if (event.key === "Enter") calculate();
+    // "x =" starts an assignment; after anything else "=" works the sum out.
+    else if (event.key === "=" && !(!programming && /^\s*[\p{L}_]+\s*$/u.test(latest.current))) calculate();
     else if (event.key === "Escape") setExpression("");
     else if (SYMBOL_KEYS[event.key]) insert(SYMBOL_KEYS[event.key]!);
     else if (event.key.length === 1 && evaluated && CONTINUES.test(event.key)) insert(event.key);
@@ -165,6 +195,16 @@ export default function Calculator({ windowId }: AppProps) {
       return;
     }
     event.preventDefault();
+  }
+
+  // What the unit converter converts: the equation so far, else the last answer.
+  let shown = answer.float;
+  if (mode === "advanced" && expression.trim()) {
+    try {
+      shown = evaluate(expression, { angle: settings.calcAngle, ans: answer.float, variables: settings.calcVariables });
+    } catch {
+      // Incomplete input: keep showing the last good value.
+    }
   }
 
   // Programming mode: the value the bit panel and the base conversions show.
@@ -214,7 +254,16 @@ export default function Calculator({ windowId }: AppProps) {
         windowId={windowId}
         appId="calculator"
         shortcuts={SHORTCUTS}
-        items={[{ label: "Preferences", shortcut: "Ctrl+,", action: () => setPrefsOpen(true) }]}
+        items={[
+          { label: "Clear History", disabled: !history.length, action: () => setHistory([]) },
+          {
+            label: "Clear Variables",
+            disabled: !Object.keys(settings.calcVariables).length,
+            action: () => setSetting("calcVariables", {}),
+          },
+          "separator",
+          { label: "Preferences", shortcut: "Ctrl+,", action: () => setPrefsOpen(true) },
+        ]}
       />
 
       <div className="flex min-h-32 flex-1 flex-col border-b border-line bg-view">
@@ -235,7 +284,7 @@ export default function Calculator({ windowId }: AppProps) {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => insert(item.result)}
               >
-                = {item.result}
+                = {item.result} {item.unit}
               </button>
             </div>
           ))}
@@ -273,7 +322,8 @@ export default function Calculator({ windowId }: AppProps) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 p-2">
+      <div className={mode === "keyboard" ? "hidden" : "flex flex-col gap-3 p-2"}>
+        {mode === "advanced" && <Converter value={shown} onPress={insert} />}
         {programming && (
           <BitPanel
             value={current}
@@ -377,58 +427,40 @@ function Preferences({ onClose }: { onClose: () => void }) {
   const settings = useOS((state) => state.settings);
   const setSetting = useOS((state) => state.setSetting);
   return (
-    <div
-      className="absolute inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-label="Preferences"
-        className="anim-pop flex max-h-full w-full max-w-[420px] flex-col overflow-hidden rounded-xl bg-window text-fg shadow-2xl"
-      >
-        <header className="relative flex h-[46px] shrink-0 items-center border-b border-line bg-header px-2">
-          <span className="flex-1 text-center text-sm font-bold">Preferences</span>
-          <button autoFocus aria-label="Close" className="btn btn-flat absolute right-2" onClick={onClose}>
-            <X className="size-4" />
-          </button>
-        </header>
-        <div className="overflow-y-auto p-6">
-          <PrefGroup>
-            <PrefRow title="Angle Units" subtitle="Used by sin, cos, tan and their inverses">
-              <select
-                aria-label="Angle Units"
-                value={settings.calcAngle}
-                onChange={(event) => setSetting("calcAngle", event.target.value as AngleUnit)}
-                className="field"
-              >
-                {Object.entries(ANGLES).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </PrefRow>
-            <PrefRow title="Word Size" subtitle="Programming mode">
-              <select
-                aria-label="Word Size"
-                value={settings.calcWordSize}
-                onChange={(event) => setSetting("calcWordSize", Number(event.target.value) as Settings["calcWordSize"])}
-                className="field"
-              >
-                {[8, 16, 32, 64].map((bits) => (
-                  <option key={bits} value={bits}>
-                    {bits}-bit
-                  </option>
-                ))}
-              </select>
-            </PrefRow>
-            <PrefRow title="Number Base" subtitle="Programming mode">
-              <span className="text-sm text-fg-dim">{BASE_NAMES[settings.calcBase]}</span>
-            </PrefRow>
-          </PrefGroup>
-        </div>
-      </div>
-    </div>
+    <PreferencesDialog onClose={onClose}>
+      <PrefGroup>
+        <PrefRow title="Angle Units" subtitle="Used by sin, cos, tan and their inverses">
+          <select
+            aria-label="Angle Units"
+            value={settings.calcAngle}
+            onChange={(event) => setSetting("calcAngle", event.target.value as AngleUnit)}
+            className="field"
+          >
+            {Object.entries(ANGLES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </PrefRow>
+        <PrefRow title="Word Size" subtitle="Programming mode">
+          <select
+            aria-label="Word Size"
+            value={settings.calcWordSize}
+            onChange={(event) => setSetting("calcWordSize", Number(event.target.value) as Settings["calcWordSize"])}
+            className="field"
+          >
+            {[8, 16, 32, 64].map((bits) => (
+              <option key={bits} value={bits}>
+                {bits}-bit
+              </option>
+            ))}
+          </select>
+        </PrefRow>
+        <PrefRow title="Number Base" subtitle="Programming mode">
+          <span className="text-sm text-fg-dim">{BASE_NAMES[settings.calcBase]}</span>
+        </PrefRow>
+      </PrefGroup>
+    </PreferencesDialog>
   );
 }

@@ -1,34 +1,44 @@
 // xdg-open for the VFS: directories open in Files, files in the first app whose `opens` matches their
 // MIME type, anything else raises the shared "Open With" dialog. Used by Desktop, Files, Overview and the shell.
-import { appForMime } from "../apps/registry";
-import { HOME, basename, cp, dirname, mkdir, mv, uniqueName, write } from "./fs";
-import { ICONS } from "./icons";
-import { notify, tryFs, useOS } from "./store";
+import { appById, appForMime } from "../apps/registry";
+import { isTrusted, LAUNCHER_MIME } from "../lib/desktopEntry";
+import { basename, cp, dirname, HOME, list, mkdir, mv, rm, uniqueName, write, type Fs, type FsNode } from "./fs";
+import { appOfLauncher, launcherPath, withLauncher } from "./launchers";
+import { installedApps, notify, tryFs, useOS, type MenuItem } from "./store";
+
+/** Starts the app of a .desktop file, if it may. */
+function startLauncher(node: FsNode) {
+  const os = useOS.getState();
+  if (!isTrusted(node))
+    return void notify({
+      title: "Untrusted Desktop File",
+      body: "This .desktop file is not trusted, it can not be launched. To enable launching, right-click it, then choose “Allow Launching”.",
+    });
+  const target = appOfLauncher(node);
+  if (target && installedApps(os.settings.snaps).includes(target.app))
+    return void os.openApp(target.app.id, target.args.length ? { args: target.args } : {});
+  notify({ title: "Broken Desktop File", body: "This .desktop file points to a program that is not installed." });
+}
+
+/** Puts an app's launcher on the desktop, or takes it away again. */
+export function toggleLauncher(appId: string) {
+  const path = launcherPath(appId);
+  if (useOS.getState().fs[path]) tryFs((fs) => rm(fs, path), "Remove from Desktop");
+  else tryFs((fs) => withLauncher(fs, appId), `Add ${appById(appId)?.name} to Desktop`);
+}
 
 export function openPath(path: string, appId?: string): void {
   const os = useOS.getState();
   const node = os.fs[path];
-  if (!node) return notify({ title: "Could not open", body: `${path}: No such file or directory` });
+  if (!node) return void notify({ title: "Could not open", body: `${path}: No such file or directory` });
   if (appId) return void os.openApp(appId, { filePath: path });
   if (node.type === "dir") return void os.openApp("files", { filePath: path });
-  const app = appForMime(node.mime ?? "");
+  if (node.mime === LAUNCHER_MIME) return startLauncher(node);
+  // Files has no archive viewer: opening one unpacks it next to itself.
+  if (node.mime === "application/zip") return void import("./transfer").then(({ extract }) => extract(path));
+  const app = appForMime(node.mime ?? "", os.settings.defaultApps);
   if (app) os.openApp(app.id, { filePath: path });
   else os.setOpenWith(path);
-}
-
-/** Fake screenshot: saves the current wallpaper as ~/Pictures/Screenshots/Screenshot from <date>.png. */
-export function takeScreenshot(): void {
-  const os = useOS.getState();
-  const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
-  const path = `${HOME}/Pictures/Screenshots/Screenshot from ${stamp}.png`;
-  const saved = tryFs((fs) => write(mkdir(fs, dirname(path), true), path, os.settings.wallpaper), "Screenshot");
-  if (saved)
-    notify({
-      title: "Screenshot captured",
-      body: path.slice(HOME.length + 1),
-      icon: ICONS["image-viewer"],
-      action: { label: "Show in Files", run: () => openPath(dirname(path)) },
-    });
 }
 
 /** Pastes the clipboard into `dir`: copies get a unique name, cuts are moved and clear the clipboard. */
@@ -47,12 +57,36 @@ export function pasteInto(dir: string): void {
   if (ok && clipboard.cut) setClipboard(null);
 }
 
-/** Creates "New Folder" / "Untitled Document" (uniquely named) in `dir` and returns its path. */
-export function createIn(dir: string, kind: "dir" | "file"): string | undefined {
-  const name = uniqueName(useOS.getState().fs, dir, kind === "dir" ? "New Folder" : "Untitled Document");
-  const path = `${dir}/${name}`;
-  return tryFs((fs) => (kind === "dir" ? mkdir(fs, path) : write(fs, path, "")), "Create") ? path : undefined;
+/** Creates "New Folder" / "Untitled Document" or a copy of `template` (uniquely named) in `dir`; returns its path. */
+export function createIn(dir: string, kind: "dir" | "file", template?: string): string | undefined {
+  const title = template ? basename(template) : kind === "dir" ? "New Folder" : "Untitled Document";
+  const path = `${dir === "/" ? "" : dir}/${uniqueName(useOS.getState().fs, dir, title)}`;
+  const create = (fs: Fs) =>
+    template ? cp(fs, template, path) : kind === "dir" ? mkdir(fs, path) : write(fs, path, "");
+  return tryFs(create, "Create") ? path : undefined;
 }
+
+/** "New Document": an empty one, or a copy of one of the files in ~/Templates. */
+export function newDocumentItem(create: (template?: string) => void, disabled = false): MenuItem {
+  const { fs } = useOS.getState();
+  const dir = `${HOME}/Templates`;
+  const templates =
+    fs[dir]?.type === "dir" ? list(fs, dir).filter((name) => fs[`${dir}/${name}`]?.type === "file") : [];
+  if (!templates.length) return { label: "New Document", disabled, action: () => create() };
+  return {
+    label: "New Document",
+    disabled,
+    items: [
+      { label: "Empty Document", action: () => create() },
+      "separator",
+      ...templates.map((name) => ({ label: name, action: () => create(`${dir}/${name}`) })),
+    ],
+  };
+}
+
+/** Runs an executable script in a terminal of its own. */
+export const runProgram = (path: string) =>
+  useOS.getState().openApp("terminal", { args: [dirname(path), `./${basename(path)}`], newWindow: true });
 
 /** Renames in place; empty names, "/" and clashes are rejected with a notification. */
 export function renamePath(path: string, name: string): boolean {

@@ -2,13 +2,13 @@
 // transform and the committed rect switch in the same frame); minimizing only hides + scales toward the
 // dock icon, the app stays mounted. Apps put widgets into the header bar through <HeaderSlot>.
 // memo + narrow selectors: a window re-renders only when its own Win object, focus or Overview slot changes.
-import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Copy, Minus, Square, X } from "lucide-react";
+import { memo, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, Square, Unfullscreen, WindowMinimize, X } from "../os/symbolic";
 import { useShallow } from "zustand/react/shallow";
 import { appById } from "../apps/registry";
 import { overviewLayout, snapRect, type Edge, type Rect } from "../lib/snap";
 import { useOS, type MenuItem } from "../os/store";
-import { applyRect, CONTROLS, useDragResize, useViewport, useWorkArea, type Zone } from "../os/useDragResize";
+import { applyRect, CONTROLS, GRIP, useDragResize, useViewport, useWorkArea, type Zone } from "../os/useDragResize";
 import { focusedWindow, workspaceCount, type Win } from "../os/windows";
 import { ToastOverlay } from "./adw";
 import { AppErrorBoundary, Dialog, saveHandlers } from "./chrome";
@@ -67,7 +67,10 @@ export const Window = memo(function Window({ win }: { win: Win }) {
   const view = useViewport();
   const ref = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<Zone>(null);
-  const displayed = snapRect(win.state, area, win.rect);
+  const full = !!win.full;
+  const displayed = full ? { x: 0, y: 0, ...view } : snapRect(win.state, area, win.rect);
+  // In full screen the header bar waits above the top edge until the pointer gets there.
+  const [headerShown, setHeaderShown] = useState(false);
 
   const { startDrag, startResize } = useDragResize(ref, {
     displayed,
@@ -103,6 +106,25 @@ export const Window = memo(function Window({ win }: { win: Win }) {
     );
   }, [focused]);
 
+  // Apps put their header widgets here through a portal, and React sends a portal's events up the app's tree instead of
+  // to this header. The browser's own events do pass through it, so the empty part of a tab strip moves the window too.
+  const onTitleBar = useEffectEvent((event: MouseEvent) => {
+    const hit = event.target as HTMLElement;
+    const titleBar = hit.closest("[data-titlebar]");
+    if (event.defaultPrevented || !(titleBar || hit.closest(GRIP))) return;
+    if (event.type === "pointerdown") return void (!full && startDrag(event as PointerEvent));
+    if (!titleBar || hit.closest(CONTROLS)) return;
+    if (event.type === "contextmenu") os.openMenu(event, windowMenu(win));
+    else if (!full) os.toggleMaximize(win.id);
+  });
+  useEffect(() => {
+    const el = ref.current!;
+    const listen = (event: Event) => onTitleBar(event as MouseEvent);
+    const types = ["pointerdown", "dblclick", "contextmenu"];
+    types.forEach((type) => el.addEventListener(type, listen));
+    return () => types.forEach((type) => el.removeEventListener(type, listen));
+  }, []);
+
   const origin = minimizeOrigin(win.appId, displayed.x, displayed.y);
   return (
     <>
@@ -111,12 +133,20 @@ export const Window = memo(function Window({ win }: { win: Win }) {
         role="dialog"
         aria-label={win.title}
         data-window={win.id}
+        data-theme={app.header === "dark" ? "dark" : undefined}
         className="absolute flex origin-top-left [&:not([data-gesture])]:transition-[left,top,width,height,transform] [&:not([data-gesture])]:duration-250"
         style={{ zIndex, pointerEvents: win.minimized ? "none" : "auto" }}
         onPointerDownCapture={() => !focused && os.focusWindow(win.id)}
+        onKeyDownCapture={(e) => {
+          if (e.key !== "F11" || !app.fullscreen) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setHeaderShown(false);
+          os.patchWindow(win.id, { full: !full });
+        }}
       >
         <div
-          className={`anim-open flex min-w-0 flex-1 flex-col overflow-hidden bg-window text-fg ${win.state === "normal" ? "rounded-xl" : ""} ${
+          className={`anim-open relative flex min-w-0 flex-1 flex-col overflow-hidden bg-window text-fg ${win.state === "normal" && !full ? "rounded-xl" : ""} ${
             focused
               ? "shadow-[0_8px_32px_rgb(0_0_0/0.45),0_0_0_1px_rgb(0_0_0/0.25)]"
               : "shadow-[0_2px_12px_rgb(0_0_0/0.3),0_0_0_1px_rgb(0_0_0/0.2)]"
@@ -129,25 +159,34 @@ export const Window = memo(function Window({ win }: { win: Win }) {
             transition: `transform 250ms ease-out, opacity 250ms ease-out, visibility 0s ${win.minimized ? "250ms" : "0s"}`,
           }}
         >
+          {full && (
+            <div className="absolute inset-x-0 top-0 z-[60] h-[3px]" onPointerEnter={() => setHeaderShown(true)} />
+          )}
           <header
-            onPointerDown={startDrag}
-            onContextMenu={(e) => !(e.target as HTMLElement).closest(CONTROLS) && os.openMenu(e, windowMenu(win))}
-            onDoubleClick={(e) => !(e.target as HTMLElement).closest(CONTROLS) && os.toggleMaximize(win.id)}
-            className="flex h-[46px] shrink-0 touch-none border-b border-line bg-header"
+            data-titlebar
+            onPointerLeave={() => full && setHeaderShown(false)}
+            className={`flex h-[46px] shrink-0 touch-none bg-header ${app.header ? "border-b border-line" : ""} ${
+              full
+                ? `absolute inset-x-0 top-0 z-[61] shadow-lg transition-transform duration-200 ${headerShown ? "" : "-translate-y-[110%]"}`
+                : ""
+            }`}
           >
             {app.sidebarWidth && (
               // Split header (AdwNavigationSplitView): the sidebar pane gets its own header bar.
               <div
                 id={`hdr-sidebar-${win.id}`}
-                className="relative flex h-full shrink-0 items-center gap-1 border-r border-line bg-sidebar px-1.5"
+                className="relative flex h-full shrink-0 items-center gap-1 bg-sidebar px-1.5"
                 style={{ width: app.sidebarWidth }}
               />
             )}
             <div className="relative flex h-full min-w-0 flex-1 items-center gap-1 px-1.5">
-              <div
-                id={`hdr-start-${win.id}`}
-                className={`z-10 flex items-center gap-1 ${app.hideTitle ? "min-w-0 flex-1" : ""}`}
-              />
+              {/* As in GTK the title is centered while there is room; in a narrow window it moves aside and is cut. */}
+              <div className={`flex flex-1 basis-0 ${app.hideTitle ? "min-w-0" : "min-w-max"}`}>
+                <div
+                  id={`hdr-start-${win.id}`}
+                  className={`z-10 flex items-center gap-1 ${app.hideTitle ? "min-w-0 flex-1" : ""}`}
+                />
+              </div>
               {!app.hideTitle && (
                 <>
                   <div
@@ -155,28 +194,35 @@ export const Window = memo(function Window({ win }: { win: Win }) {
                     className="hdr-center absolute inset-x-0 mx-auto flex w-fit max-w-[55%] justify-center"
                   />
                   <h2
-                    className={`pointer-events-none absolute inset-x-28 truncate text-center text-sm font-bold ${focused ? "" : "opacity-60"}`}
+                    className={`pointer-events-none min-w-0 truncate text-sm font-bold ${focused ? "" : "opacity-60"}`}
                   >
-                    {win.dirty ? "• " : ""}
+                    {win.dirty === true ? "• " : ""}
                     {win.title}
                   </h2>
-                  <div className="flex-1" />
                 </>
               )}
-              <div id={`hdr-end-${win.id}`} className="z-10 flex items-center gap-1" />
-              <div className="z-10 ml-2 flex gap-3 pr-1.5">
-                <ControlButton label="Minimize" onClick={() => os.minimizeWindow(win.id)}>
-                  <Minus />
-                </ControlButton>
-                <ControlButton
-                  label={win.state === "max" ? "Restore" : "Maximize"}
-                  onClick={() => os.toggleMaximize(win.id)}
-                >
-                  {win.state === "max" ? <Copy /> : <Square />}
-                </ControlButton>
-                <ControlButton label="Close" onClick={() => os.requestClose(win.id)}>
-                  <X />
-                </ControlButton>
+              <div className={`flex min-w-max justify-end ${app.hideTitle ? "" : "flex-1 basis-0"}`}>
+                <div id={`hdr-end-${win.id}`} className="z-10 flex items-center gap-1" />
+                <div className="z-10 ml-2 flex items-center gap-3 pr-1.5">
+                  <ControlButton label="Minimize" onClick={() => os.minimizeWindow(win.id)}>
+                    <WindowMinimize />
+                  </ControlButton>
+                  {full ? (
+                    <ControlButton label="Leave Full Screen" onClick={() => os.patchWindow(win.id, { full: false })}>
+                      <Unfullscreen />
+                    </ControlButton>
+                  ) : (
+                    <ControlButton
+                      label={win.state === "max" ? "Restore" : "Maximize"}
+                      onClick={() => os.toggleMaximize(win.id)}
+                    >
+                      {win.state === "max" ? <Copy /> : <Square />}
+                    </ControlButton>
+                  )}
+                  <ControlButton label="Close" onClick={() => os.requestClose(win.id)}>
+                    <X />
+                  </ControlButton>
+                </div>
               </div>
             </div>
           </header>
@@ -222,6 +268,7 @@ export const Window = memo(function Window({ win }: { win: Win }) {
           </div>
         )}
         {win.state === "normal" &&
+          !full &&
           !target &&
           EDGES.map(([edge, className]) => (
             <div key={edge} className={`absolute ${className}`} onPointerDown={(e) => startResize(edge, e)} />
@@ -266,6 +313,15 @@ function minimizeOrigin(appId: string, x: number, y: number) {
 
 function ConfirmClose({ win }: { win: Win }) {
   const os = useOS.getState();
+  if (win.dirty === "running")
+    return (
+      <Dialog
+        title="Close This Window?"
+        body="There are still processes running in some terminals in this window. Closing the window will kill all of them."
+        onCancel={() => os.patchWindow(win.id, { confirmClose: false })}
+        actions={[{ label: "Close Window", style: "danger", run: () => os.closeWindow(win.id) }]}
+      />
+    );
   return (
     <Dialog
       title="Save Changes?"

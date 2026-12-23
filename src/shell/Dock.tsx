@@ -1,15 +1,22 @@
-// Ubuntu Dock: pinned apps, then running unpinned ones, optional Trash, then "Show Applications".
-// Click = open / focus / minimize (activateApp); one dot per open window; autohide reveals on edge hover.
-// Panel mode spans the whole edge; with it off the dock floats, centered, with rounded corners.
-import { useState, type MouseEvent } from "react";
-import { appById, type AppDef } from "../apps/registry";
+// Ubuntu Dock: pinned apps, then running unpinned ones, a separator with Trash, and "Show Apps" at the far end.
+// A click opens, focuses or minimizes (activateApp); with several windows it shows their previews. Middle or Ctrl+click
+// opens a new window, Shift+click minimizes. Icons drag to reorder, and apps dragged in from the App Grid get pinned.
+// Dots count open windows, badges count notifications. With auto-hide on, the dock leaves only while a window overlaps
+// it. Panel mode spans the whole edge; without it the dock floats. When the icons do not fit, the apps scroll while
+// Trash and Show Apps stay in reach; tooltips are drawn outside so scrolling can't clip them.
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from "react";
+import { APPS, type AppDef } from "../apps/registry";
 import { acceptsPaths, dropPaths } from "../apps/files/dnd";
-import { dockThickness } from "../lib/snap";
+import { dockRect, dockThickness, intersects, snapRect } from "../lib/snap";
 import { TRASH, emptyTrash, trashed } from "../os/fs";
 import { ICONS } from "../os/icons";
-import { openPath } from "../os/launch";
-import { toggle, tryFs, useOS, type MenuItem } from "../os/store";
-import { focusedWindow } from "../os/windows";
+import { openPath, toggleLauncher } from "../os/launch";
+import { launcherPath } from "../os/launchers";
+import { toggle, tryFs, useApps, useOS, type MenuItem } from "../os/store";
+import { AppGridLogo } from "../os/symbolic";
+import { useViewport, useWorkArea } from "../os/useDragResize";
+import { focusedWindow, isFullscreen } from "../os/windows";
+import { WindowPreviews } from "./WindowPreviews";
 
 const SIDE = {
   left: {
@@ -17,21 +24,21 @@ const SIDE = {
     float: "left-1.5 inset-y-0 my-auto h-fit max-h-full flex-col rounded-2xl border",
     hidden: "-translate-x-[110%]",
     dots: "left-0.5 top-1/2 -translate-y-1/2 flex-col",
-    tip: "left-full ml-3",
+    tip: "translate-x-3 -translate-y-1/2",
   },
   right: {
     panel: "right-0 inset-y-0 flex-col border-l",
     float: "right-1.5 inset-y-0 my-auto h-fit max-h-full flex-col rounded-2xl border",
     hidden: "translate-x-[110%]",
     dots: "right-0.5 top-1/2 -translate-y-1/2 flex-col",
-    tip: "right-full mr-3",
+    tip: "-translate-x-[calc(100%+0.75rem)] -translate-y-1/2",
   },
   bottom: {
     panel: "bottom-0 inset-x-0 flex-row border-t",
     float: "bottom-1.5 inset-x-0 mx-auto w-fit max-w-full flex-row rounded-2xl border",
     hidden: "translate-y-[110%]",
     dots: "bottom-0.5 left-1/2 -translate-x-1/2 flex-row",
-    tip: "bottom-full mb-3",
+    tip: "-translate-x-1/2 -translate-y-[calc(100%+0.75rem)]",
   },
 };
 
@@ -48,107 +55,151 @@ function openBeside(event: MouseEvent<HTMLElement>, items: MenuItem[]) {
   useOS.getState().openMenu({ ...point, preventDefault: () => event.preventDefault() }, items);
 }
 
-const togglePin = (id: string) => useOS.getState().setSetting("pinned", toggle(useOS.getState().settings.pinned, id));
+export const togglePin = (id: string) =>
+  useOS.getState().setSetting("pinned", toggle(useOS.getState().settings.pinned, id));
 
-function appMenu(app: AppDef, showDetails: () => void): MenuItem[] {
+/** The app icon being dragged, from the dock or the App Grid (dragover events cannot read the drag's data). */
+let dragged: string | null = null;
+const endDrag = () => void (dragged = null);
+export const appDragProps = (id: string) => ({
+  draggable: true,
+  onDragStart: (event: DragEvent) => {
+    dragged = id;
+    event.dataTransfer.setData("application/x-app", id);
+    event.dataTransfer.effectAllowed = "copyMove";
+  },
+  onDragEnd: endDrag,
+});
+
+/** Moves (or pins) the dragged app to the place of `target`; without a target it goes to the end. */
+export function placePinned(pinned: string[], id: string, target?: string): string[] {
+  if (id === target) return pinned;
+  const to = target === undefined ? pinned.length : pinned.indexOf(target);
+  const rest = pinned.filter((other) => other !== id);
+  return to < 0 ? [...rest, id] : [...rest.slice(0, to), id, ...rest.slice(to)];
+}
+
+/** What right-clicking an app offers, in the dock and in the App Grid. */
+export function appMenu(app: AppDef, showWindows?: () => void): MenuItem[] {
   const os = useOS.getState();
   const pinned = os.settings.pinned.includes(app.id);
   const windows = os.windows.filter((win) => win.appId === app.id);
+  const leaveOverlay = (action: () => void) => () => {
+    os.setOverlay("none");
+    action();
+  };
   return [
-    ...windows.map((win) => ({ label: win.title, action: () => os.focusWindow(win.id) })),
-    ...(windows.length ? ["separator" as const] : []),
+    { label: app.name, heading: true },
+    ...(showWindows && windows.length ? [{ label: "All Windows", action: showWindows }, "separator" as const] : []),
+    ...(app.singleInstance && windows.length
+      ? []
+      : [
+          {
+            label: "New Window",
+            action: leaveOverlay(() => os.openApp(app.id, { newWindow: true })),
+          },
+        ]),
+    ...(app.actions ?? []).map(({ label, args }) => ({
+      label,
+      action: leaveOverlay(() => os.openApp(app.id, { newWindow: true, args })),
+    })),
+    "separator",
+    { label: pinned ? "Unpin" : "Pin to Dock", action: () => togglePin(app.id) },
     {
-      label: "New Window",
-      disabled: app.singleInstance && windows.length > 0,
-      action: () => os.openApp(app.id, { newWindow: true }),
+      label: os.fs[launcherPath(app.id)] ? "Remove from Desktop" : "Add to Desktop",
+      action: () => toggleLauncher(app.id),
     },
     "separator",
-    { label: pinned ? "Unpin" : "Pin to Dash", action: () => togglePin(app.id) },
-    { label: "App Details", action: showDetails },
+    { label: "App Details", action: leaveOverlay(() => os.openApp("app-center", { args: [app.id] })) },
     ...(windows.length
       ? [
           "separator" as const,
-          { label: windows.length > 1 ? `Quit ${windows.length} Windows` : "Quit", action: () => os.closeApp(app.id) },
+          {
+            label: windows.length > 1 ? `Quit ${windows.length} Windows` : "Quit",
+            action: () => windows.forEach((win) => os.requestClose(win.id)),
+          },
         ]
       : []),
   ];
 }
 
-function AppDetails({ app, onClose }: { app: AppDef; onClose: () => void }) {
-  const pinned = useOS((state) => state.settings.pinned.includes(app.id));
-  const os = useOS.getState();
-  return (
-    <div
-      className="fixed inset-0 z-[8500] grid place-items-center bg-black/40"
-      onPointerDown={onClose}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-label={`${app.name} details`}
-        className="anim-pop flex w-96 flex-col items-center gap-2 rounded-2xl bg-popover p-6 text-fg shadow-2xl"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <img src={app.icon} alt="" className="size-24" />
-        <h2 className="text-xl font-bold">{app.name}</h2>
-        <p className="text-center text-sm text-fg-dim">{app.description}</p>
-        <dl className="mt-2 grid w-full grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl bg-hover p-3 text-sm">
-          <dt className="text-fg-dim">Desktop file</dt>
-          <dd>{app.id}.desktop</dd>
-          <dt className="text-fg-dim">Opens</dt>
-          <dd className="truncate">{app.opens?.join(", ") ?? "—"}</dd>
-          <dt className="text-fg-dim">Source</dt>
-          <dd>Ubuntu 24.04 (built-in)</dd>
-        </dl>
-        <div className="mt-3 flex w-full gap-2 [&>*]:flex-1">
-          <button className="btn" onClick={() => togglePin(app.id)}>
-            {pinned ? "Unpin" : "Pin to Dash"}
-          </button>
-          <button
-            autoFocus
-            className="btn btn-accent"
-            onClick={() => {
-              onClose();
-              os.openApp(app.id);
-            }}
-          >
-            Open
-          </button>
-        </div>
-      </div>
-    </div>
-  );
+/** True while a window on this workspace covers the dock's place (Ubuntu's auto-hide only hides it then). */
+function useOverlapped() {
+  const area = useWorkArea();
+  const view = useViewport();
+  return useOS(({ windows, workspace, settings }) => {
+    const dock = dockRect(view, settings.dockPosition, settings.dockIconSize);
+    return windows.some(
+      (win) => !win.minimized && win.workspace === workspace && intersects(snapRect(win.state, area, win.rect), dock),
+    );
+  });
 }
 
 export function Dock() {
   const { dockPosition, dockIconSize, dockAutohide, dockPanel, dockTrash, pinned } = useOS((state) => state.settings);
   const windows = useOS((state) => state.windows);
+  const notes = useOS((state) => state.notes);
   const trashFull = trashed(useOS((state) => state.fs)).length > 0; // in render, not a selector: selectors rerun on every store change
   const focusedApp = useOS((state) => focusedWindow(state)?.appId);
   const overlay = useOS((state) => state.overlay);
-  const [details, setDetails] = useState<AppDef | null>(null);
+  const [tip, setTip] = useState<{ label: string; x: number; y: number } | null>(null);
+  const [previews, setPreviews] = useState<{ app: AppDef; anchor: DOMRect } | null>(null);
+  const [launching, setLaunching] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const installed = useApps();
+  const overlapped = useOverlapped();
+  const covered = useOS(isFullscreen);
   const os = useOS.getState();
-  const running = [...new Set(windows.map((win) => win.appId))];
-  const apps = [...pinned, ...running.filter((id) => !pinned.includes(id))]
-    .map(appById)
-    .filter((app) => app !== undefined);
+  const apps = dockApps(pinned, windows, installed);
   const side = SIDE[dockPosition];
   const thickness = dockThickness(dockIconSize);
   const vertical = dockPosition !== "bottom";
-  const hidden = dockAutohide && overlay === "none";
-  const cell = { width: dockIconSize + 4, height: dockIconSize + 4 };
-  const tooltip = (label: string) => (
-    <span
-      className={`pointer-events-none absolute whitespace-nowrap rounded-lg bg-[#2b2b2b] px-3 py-1.5 text-sm text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 ${side.tip}`}
-    >
-      {label}
-    </span>
-  );
+  const hidden = dockAutohide && overlapped && overlay === "none" && !previews;
+  const cell = { width: dockIconSize + 8, height: dockIconSize + 8 };
+  /** Pointer handlers that show `label` beside the hovered icon. */
+  const tooltip = (label: string) => ({
+    onPointerEnter: (e: PointerEvent<HTMLElement>) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      const x = dockPosition === "left" ? box.right : dockPosition === "right" ? box.left : box.left + box.width / 2;
+      setTip({ label, x, y: vertical ? box.top + box.height / 2 : box.top });
+    },
+    onPointerLeave: () => setTip(null),
+  });
+  const list = useRef<HTMLDivElement>(null);
+  const iconOf = (id: string) => list.current?.querySelector(`[data-dock-app="${id}"]`);
+  useEffect(() => {
+    if (focusedApp) iconOf(focusedApp)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [focusedApp]);
+
+  const showWindows = (app: AppDef) => {
+    setTip(null);
+    const anchor = iconOf(app.id)?.getBoundingClientRect();
+    if (anchor) setPreviews({ app, anchor });
+  };
+  function press(app: AppDef, event: MouseEvent) {
+    const mine = windows.filter((win) => win.appId === app.id);
+    const isFocused = focusedApp === app.id && overlay === "none";
+    if (event.button === 1 || event.ctrlKey || event.metaKey) os.openApp(app.id, { newWindow: true });
+    else if (event.shiftKey && isFocused) os.minimizeWindow(focusedWindow(useOS.getState())!.id);
+    else if (isFocused && mine.length > 1 && os.settings.dockClickAction !== "minimize") return showWindows(app);
+    else if (overlay !== "none" && mine.length) os.focusWindow(mine.reduce((a, b) => (b.z > a.z ? b : a)).id);
+    else os.activateApp(app.id);
+    if (!mine.length) setLaunching(app.id);
+    os.setOverlay("none");
+  }
+  const dropApp = (event: DragEvent, target?: string) => {
+    setDropTarget(null);
+    if (!dragged) return;
+    event.preventDefault();
+    event.stopPropagation();
+    os.setSetting("pinned", placePinned(pinned, dragged, target));
+    endDrag();
+  };
 
   return (
     <nav
       aria-label="Dock"
-      className="group/dock fixed z-[5000]"
+      className={`group/dock fixed z-[5000] ${covered ? "hidden" : ""}`}
       style={
         vertical
           ? { [dockPosition]: 0, top: 32, bottom: 0, width: hidden ? 6 : thickness }
@@ -156,7 +207,7 @@ export function Dock() {
       }
     >
       <div
-        className={`absolute flex items-center gap-1.5 border-white/10 bg-[#1d1d1d]/80 p-2.5 backdrop-blur-xl transition-transform duration-200 ${dockPanel ? side.panel : side.float} ${
+        className={`absolute flex items-center gap-0.5 border-white/10 bg-[#1d1d1d]/80 p-1.5 backdrop-blur-xl transition-transform duration-200 ${dockPanel ? side.panel : side.float} ${
           hidden ? `${side.hidden} group-hover/dock:translate-x-0 group-hover/dock:translate-y-0` : ""
         }`}
         style={
@@ -164,48 +215,85 @@ export function Dock() {
             ? { width: dockPanel ? thickness : thickness - 6 }
             : { height: dockPanel ? thickness : thickness - 6 }
         }
+        onDragOver={(e) => dragged && e.preventDefault()}
+        onDrop={(e) => dropApp(e)}
       >
-        {apps.map((app) => {
-          const count = windows.filter((win) => win.appId === app.id).length;
-          return (
-            <button
-              key={app.id}
-              data-dock-app={app.id}
-              aria-label={app.name}
-              style={cell}
-              className={`group relative grid shrink-0 place-items-center rounded-xl hover:bg-white/10 ${focusedApp === app.id ? "bg-white/15" : ""}`}
-              onClick={() => os.activateApp(app.id)}
-              onContextMenu={(e) =>
-                openBeside(
-                  e,
-                  appMenu(app, () => setDetails(app)),
-                )
-              }
-            >
-              <img src={app.icon} alt="" draggable={false} style={{ width: dockIconSize - 4 }} />
-              <span className={`absolute flex gap-0.5 ${side.dots}`}>
-                {Array.from({ length: Math.min(count, 4) }, (_, index) => (
-                  <i
-                    key={index}
-                    className={`block size-1 rounded-full ${focusedApp === app.id ? "bg-accent" : "bg-white/70"}`}
+        <div
+          ref={list}
+          onScroll={() => setTip(null)}
+          className={`flex min-h-0 min-w-0 gap-0.5 overflow-auto [scrollbar-width:none] ${vertical ? "flex-col" : "flex-row"}`}
+        >
+          {apps.map((app) => {
+            const count = windows.filter((win) => win.appId === app.id).length;
+            const badge = notes.filter((note) => note.icon === app.icon).length;
+            return (
+              <button
+                key={app.id}
+                data-dock-app={app.id}
+                aria-label={app.name}
+                style={cell}
+                className={`relative grid shrink-0 place-items-center rounded-[9px] hover:bg-[#eee]/20 active:bg-[#eee]/30 ${focusedApp === app.id ? "bg-[#eee]/20" : ""} ${dropTarget === app.id ? "ring-2 ring-inset ring-white/70" : ""}`}
+                {...tooltip(app.name)}
+                {...appDragProps(app.id)}
+                onDragOver={(e) => {
+                  if (!dragged || dragged === app.id) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropTarget(app.id);
+                }}
+                onDragLeave={() => setDropTarget(null)}
+                onDrop={(e) => dropApp(e, app.id)}
+                onClick={(e) => press(app, e)}
+                onAuxClick={(e) => e.button === 1 && press(app, e)}
+                onContextMenu={(e) =>
+                  openBeside(
+                    e,
+                    appMenu(app, () => showWindows(app)),
+                  )
+                }
+              >
+                <img src={app.icon} alt="" draggable={false} style={{ width: dockIconSize }} />
+                {launching === app.id && (
+                  <img
+                    src={app.icon}
+                    alt=""
+                    className="anim-launch pointer-events-none absolute"
+                    style={{ width: dockIconSize }}
+                    onAnimationEnd={() => setLaunching(null)}
                   />
-                ))}
-              </span>
-              {tooltip(app.name)}
-            </button>
-          );
-        })}
-        {dockPanel && <div className="flex-1" />}
+                )}
+                <span className={`absolute flex gap-0.5 ${side.dots}`}>
+                  {Array.from({ length: Math.min(count, 4) }, (_, index) => (
+                    <i key={index} className="block size-[5px] rounded-full bg-accent" />
+                  ))}
+                </span>
+                {badge > 0 && (
+                  <span
+                    aria-label={`${badge} notifications`}
+                    className="absolute right-0 top-0 min-w-[18px] rounded-full bg-[#e01b24] px-1 text-center text-[11px] font-bold leading-[18px] text-white"
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {dockTrash && (
+          <hr className={`shrink-0 border-white/20 ${vertical ? "my-1 w-9 border-t" : "mx-1 h-9 border-l"}`} />
+        )}
         {dockTrash && (
           <button
             aria-label="Trash"
             style={cell}
-            className={`group relative grid shrink-0 place-items-center rounded-xl hover:bg-white/10 ${vertical ? "border-t" : "border-l"} border-white/10`}
+            className="relative grid shrink-0 place-items-center rounded-[9px] hover:bg-[#eee]/20"
+            {...tooltip("Trash")}
             onClick={() => openPath(TRASH)}
             onDragOver={(e) => acceptsPaths(e) && e.preventDefault()}
             onDrop={(e) => dropPaths(e, TRASH)}
             onContextMenu={(e) =>
               openBeside(e, [
+                { label: "Trash", heading: true },
                 { label: "Open", action: () => openPath(TRASH) },
                 { label: "Empty Trash", disabled: !trashFull, action: () => tryFs(emptyTrash) },
               ])
@@ -215,26 +303,55 @@ export function Dock() {
               src={trashFull ? ICONS["trash-full"] : ICONS.trash}
               alt=""
               draggable={false}
-              style={{ width: dockIconSize - 4 }}
+              style={{ width: dockIconSize }}
             />
-            {tooltip("Trash")}
           </button>
         )}
+        {dockPanel && <div className="flex-1" />}
         <button
           aria-label="Show Applications"
-          title="Show Applications"
           style={cell}
-          className={`grid shrink-0 place-items-center rounded-xl hover:bg-white/10 ${overlay === "grid" ? "bg-white/15" : ""}`}
+          className={`relative grid shrink-0 place-items-center rounded-[9px] text-white hover:bg-[#eee]/20 ${overlay === "grid" ? "bg-[#eee]/20" : ""}`}
+          {...tooltip("Show Apps")}
           onClick={() => os.setOverlay(overlay === "grid" ? "none" : "grid")}
+          onContextMenu={(e) =>
+            openBeside(e, [
+              { label: "Dock Settings…", action: () => os.openApp("settings", { args: ["ubuntu-desktop"] }) },
+            ])
+          }
         >
-          <span className="grid grid-cols-3 gap-1">
-            {Array.from({ length: 9 }, (_, index) => (
-              <i key={index} className="block size-1.5 rounded-full bg-white" />
-            ))}
-          </span>
+          <AppGridLogo style={{ width: dockIconSize * 0.6, height: dockIconSize * 0.6 }} />
         </button>
       </div>
-      {details && <AppDetails app={details} onClose={() => setDetails(null)} />}
+      {tip && (
+        <span
+          role="tooltip"
+          className={`pointer-events-none fixed whitespace-nowrap rounded-full border border-white/10 bg-[#1d1d1d] px-3.5 py-1.5 text-sm text-white shadow-lg ${side.tip}`}
+          style={{ left: tip.x, top: tip.y }}
+        >
+          {tip.label}
+        </span>
+      )}
+      {previews && <WindowPreviews {...previews} onClose={() => setPreviews(null)} />}
     </nav>
   );
+}
+
+/** Dock order: the pinned apps, then the running ones that are not pinned. */
+function dockApps(pinned: string[], windows: { appId: string }[], installed: AppDef[]) {
+  const running = [...new Set(windows.map((win) => win.appId))];
+  return [...pinned, ...running.filter((id) => !pinned.includes(id))]
+    .map((id) => installed.find((app) => app.id === id))
+    .filter((app) => app !== undefined);
+}
+
+/** Super+1…9: opens or activates the app at that place in the dock; with Shift it always opens a new window. */
+export function activateDockIndex(index: number, newWindow: boolean) {
+  const os = useOS.getState();
+  const installed = APPS.filter((app) => !app.optional || os.settings.snaps.includes(app.id));
+  const app = dockApps(os.settings.pinned, os.windows, installed)[index];
+  if (!app) return;
+  os.setOverlay("none");
+  if (newWindow) os.openApp(app.id, { newWindow: true });
+  else os.activateApp(app.id);
 }

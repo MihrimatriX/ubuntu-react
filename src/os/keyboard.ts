@@ -2,7 +2,8 @@
 // the host OS often swallow Super / Alt+Tab / Ctrl+Alt+T). Combos are normalized from event.code so they
 // work on any layout. Super alone toggles the Overview on key-up if no other key was pressed meanwhile.
 import { useEffect } from "react";
-import { takeScreenshot } from "./launch";
+import { activateDockIndex } from "../shell/Dock";
+import { openScreenshotTool } from "../shell/Screenshot";
 import { useOS } from "./store";
 import { focusedWindow, workspaceCount } from "./windows";
 
@@ -15,6 +16,7 @@ const withFocused = (action: (id: string, state: ReturnType<typeof os>) => void)
 };
 const toggleOverlay = (overlay: "overview" | "grid") => () =>
   os().setOverlay(os().overlay === overlay ? "none" : overlay);
+const togglePanel = (panel: "calendar" | "quick") => () => os().setPanel(os().panel === panel ? "none" : panel);
 const cycle = (step: number) => () => {
   const count = switcherWindows().length;
   if (count) os().setSwitcher(((os().switcher ?? 0) + step + count) % count);
@@ -30,6 +32,14 @@ const sendToWorkspace = (step: number) =>
 export const SHORTCUTS: Shortcut[] = [
   { keys: "Super", alt: "Ctrl+Shift+Space", label: "Activities Overview", run: toggleOverlay("overview") },
   { keys: "Super+A", alt: "Ctrl+Shift+A", label: "Show Applications", run: toggleOverlay("grid") },
+  {
+    keys: "Super+1…9",
+    alt: "Super+Shift+1…9 for a new window",
+    label: "Open the app at that place in the dock",
+    run: () => undefined, // handled by digit in useGlobalKeyboard
+  },
+  { keys: "Super+V", alt: "Ctrl+Alt+V", label: "Notifications and calendar", run: togglePanel("calendar") },
+  { keys: "Super+S", alt: "Ctrl+Alt+B", label: "Quick settings", run: togglePanel("quick") },
   { keys: "Alt+Tab", alt: "Alt+`", label: "Switch windows", run: cycle(1) },
   { keys: "Alt+Shift+Tab", alt: "Alt+Shift+`", label: "Switch windows backwards", run: cycle(-1) },
   { keys: "Alt+F4", alt: "Ctrl+Alt+Q", label: "Close window", run: withFocused((id, state) => state.requestClose(id)) },
@@ -69,7 +79,7 @@ export const SHORTCUTS: Shortcut[] = [
     run: () => os().openApp("terminal", { newWindow: true }),
   },
   { keys: "Super+L", alt: "Ctrl+Alt+L", label: "Lock screen", run: () => os().setLocked(true) },
-  { keys: "PrintScreen", alt: "Ctrl+Alt+S", label: "Take a screenshot", run: takeScreenshot },
+  { keys: "PrintScreen", alt: "Ctrl+Alt+S", label: "Take a screenshot", run: openScreenshotTool },
   { keys: "AudioVolumeUp", alt: "Ctrl+Alt+Equal", label: "Volume up", run: () => os().showOsd("volume", 10) },
   { keys: "AudioVolumeDown", alt: "Ctrl+Alt+Minus", label: "Volume down", run: () => os().showOsd("volume", -10) },
   {
@@ -143,10 +153,10 @@ const BY_COMBO = new Map(
   ),
 );
 
-/** Windows shown by Alt+Tab on the current workspace, most recently used first. */
+/** Windows shown by Alt+Tab (this workspace's, or all with Settings › Multitasking), most recently used first. */
 export const switcherWindows = () => {
-  const { windows, workspace } = os();
-  return windows.filter((win) => win.workspace === workspace).sort((a, b) => b.z - a.z);
+  const { windows, workspace, settings } = os();
+  return windows.filter((win) => settings.switcherAll || win.workspace === workspace).sort((a, b) => b.z - a.z);
 };
 
 export function useGlobalKeyboard(enabled: boolean) {
@@ -158,7 +168,8 @@ export function useGlobalKeyboard(enabled: boolean) {
       // On Windows Ctrl+Alt is AltGr: if it produced a character (Turkish AltGr+Q = "@"), it is typing.
       if (event.ctrlKey && event.altKey && event.key.length === 1 && !/^[a-z0-9`]$/i.test(event.key)) return;
       const combo = comboOf(event);
-      const shortcut = BY_COMBO.get(combo);
+      const digit = /^Super\+(Shift\+)?([1-9])$/.exec(combo);
+      const shortcut = digit ? { run: () => activateDockIndex(Number(digit[2]) - 1, !!digit[1]) } : BY_COMBO.get(combo);
       if (!shortcut || combo === "Super") return; // bare Super acts on key-up
       event.preventDefault();
       event.stopPropagation();

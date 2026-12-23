@@ -2,12 +2,13 @@
 // Online Accounts, Sharing, Color and Printers. Network reads the browser's real connection state; things a
 // browser cannot do (printers, online accounts) answer the way GNOME does when nothing is available.
 import { useEffect, useState } from "react";
-import { Plus, Printer, Search } from "lucide-react";
-import { useOS } from "../../os/store";
+import { Plus, Printer, Search } from "../../os/symbolic";
+import { toggle, useApps, useOS } from "../../os/store";
 import { StatusPage, toast } from "../../shell/adw";
 import { Dialog } from "../../shell/chrome";
-import { appById, appForMime, APPS } from "../registry";
-import { Group, NavRow, Row, Switch, set, useNav } from "./widgets";
+import { appById, appForMime, appsForMime } from "../registry";
+import { SEARCH_PROVIDERS } from "../../os/search";
+import { Group, NavRow, Row, Select, Switch, set, useFlag, useNav } from "./widgets";
 
 type Connection = {
   effectiveType?: string;
@@ -32,7 +33,7 @@ function useOnline() {
 
 export function Network() {
   const online = useOnline();
-  const [wired, setWired] = useState(true);
+  const [wired, setWired] = useFlag("wired", true);
   const { windowId } = useNav();
   const info = connection();
   const speed = info?.downlink ? `${info.downlink} Mb/s` : "1000 Mb/s";
@@ -67,35 +68,44 @@ export function Network() {
   );
 }
 
-const DEFAULTS: [label: string, mime: string][] = [
+const DEFAULTS: [label: string, pattern: string][] = [
   ["Web", "text/html"],
-  ["Text", "text/plain"],
-  ["Photos", "image/png"],
-  ["Folders", "inode/directory"],
+  ["Text", "text/*"],
+  ["Photos", "image/*"],
+  ["Music", "audio/*"],
+  ["Video", "video/*"],
+  ["Documents", "application/pdf"],
 ];
 
 export function Apps() {
   const { push } = useNav();
+  const apps = useApps();
+  const chosen = useOS((state) => state.settings.defaultApps);
   return (
     <>
       <Group title="Default Apps">
-        {DEFAULTS.map(([label, mime]) => {
-          const app = appForMime(mime);
+        {DEFAULTS.map(([label, pattern]) => {
+          const mime = pattern.replace("*", "plain");
+          const app = appForMime(mime, chosen);
+          // Any text editor or browser can stand in for the default, as in GNOME's list of recommended apps.
+          const able = appsForMime(mime).filter((option) => apps.includes(option));
           return (
-            <Row key={label} title={label}>
-              {app && (
-                <span className="flex items-center gap-2 text-sm text-fg-dim">
-                  <img src={app.icon} alt="" className="size-5" />
-                  {app.name}
-                </span>
-              )}
-            </Row>
+            app && (
+              <Row key={label} title={label} prefix={<img src={app.icon} alt="" className="size-6" />}>
+                <Select
+                  label={label}
+                  value={app.id}
+                  options={able.map((option) => [option.id, option.name])}
+                  onChange={(id) => set("defaultApps")({ ...chosen, [pattern]: id })}
+                />
+              </Row>
+            )
           );
         })}
       </Group>
       <Group title="Apps">
-        {[...APPS]
-          .sort((a, b) => a.name.localeCompare(b.name))
+        {apps
+          .toSorted((a, b) => a.name.localeCompare(b.name))
           .map((app) => (
             <NavRow
               key={app.id}
@@ -115,13 +125,16 @@ const MIME_LABELS: Record<string, string> = {
   "text/*": "Text files",
   "application/json": "JSON files",
   "image/*": "Images",
+  "audio/*": "Music",
+  "video/*": "Videos",
+  "application/pdf": "PDF documents",
 };
 
 export function AppDetails() {
   const { params } = useNav();
   const app = appById(params[0] ?? "")!;
-  const [notifications, setNotifications] = useState(true);
-  const [background, setBackground] = useState(app.id === "clocks");
+  const { mutedApps, searchOff } = useOS((state) => state.settings);
+  const searchable = SEARCH_PROVIDERS.includes(app.id);
   const opens = (app.opens ?? []).map((pattern) => MIME_LABELS[pattern] ?? pattern);
   return (
     <>
@@ -135,11 +148,21 @@ export function AppDetails() {
       </div>
       <Group title="Permissions">
         <Row title="Notifications">
-          <Switch label="Notifications" checked={notifications} onChange={setNotifications} />
+          <Switch
+            label="Notifications"
+            checked={!mutedApps.includes(app.id)}
+            onChange={() => set("mutedApps")(toggle(mutedApps, app.id))}
+          />
         </Row>
-        <Row title="Run in Background" subtitle="Allow the app to run when closed">
-          <Switch label="Run in Background" checked={background} onChange={setBackground} />
-        </Row>
+        {searchable && (
+          <Row title="Search" subtitle="Show results in the Activities search">
+            <Switch
+              label="Search"
+              checked={!searchOff.includes(app.id)}
+              onChange={() => set("searchOff")(toggle(searchOff, app.id))}
+            />
+          </Row>
+        )}
       </Group>
       {opens.length > 0 && (
         <Group title="Default App For">
@@ -156,35 +179,30 @@ export function AppDetails() {
   );
 }
 
-const SEARCHABLE = ["files", "settings", "calculator", "clocks", "terminal"];
-
 export function SearchPanel() {
-  const [enabled, setEnabled] = useState(true);
-  const [providers, setProviders] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(SEARCHABLE.map((id) => [id, true])),
-  );
+  const { searchApps, searchOff } = useOS((state) => state.settings);
   return (
     <>
       <Group>
         <Row title="App Search" subtitle="Include app results in the Activities search">
-          <Switch label="App Search" checked={enabled} onChange={setEnabled} />
+          <Switch label="App Search" checked={searchApps} onChange={set("searchApps")} />
         </Row>
       </Group>
       <Group title="Search Results" description="Apps that return results in the Activities search">
-        {SEARCHABLE.map((id) => {
+        {SEARCH_PROVIDERS.map((id) => {
           const app = appById(id)!;
           return (
             <Row
               key={id}
               title={app.name}
               prefix={<img src={app.icon} alt="" className="size-8" />}
-              disabled={!enabled}
+              disabled={!searchApps}
             >
               <Switch
                 label={app.name}
-                checked={providers[id]!}
-                disabled={!enabled}
-                onChange={(value) => setProviders({ ...providers, [id]: value })}
+                checked={!searchOff.includes(id)}
+                disabled={!searchApps}
+                onChange={() => set("searchOff")(toggle(searchOff, id))}
               />
             </Row>
           );
@@ -229,8 +247,9 @@ export function OnlineAccounts() {
 
 export function Sharing() {
   const name = useOS((state) => state.settings.deviceName);
-  const [files, setFiles] = useState(false);
-  const [media, setMedia] = useState(false);
+  const [files, setFiles] = useFlag("fileSharing");
+  const [media, setMedia] = useFlag("mediaSharing");
+  const [remote] = useFlag("desktopSharing");
   const { open } = useNav();
   return (
     <>
@@ -251,7 +270,7 @@ export function Sharing() {
         <Row title="Media Sharing" subtitle="Share music, photos and videos on the local network">
           <Switch label="Media Sharing" checked={media} onChange={setMedia} />
         </Row>
-        <NavRow title="Remote Desktop" value="Off" onActivate={() => open("system/remote-desktop")} />
+        <NavRow title="Remote Desktop" value={remote ? "On" : "Off"} onActivate={() => open("system/remote-desktop")} />
       </Group>
     </>
   );

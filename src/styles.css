@@ -1,38 +1,42 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
-/* Yaru theme tokens. Apps use semantic colors (bg-window, text-fg, border-line...) so Light/Dark is a
-   single data-theme switch on <html>; --accent is set at runtime from Settings. Shell chrome is always dark. */
+/* Libadwaita 1.5 colors with Yaru's foreground, plus the shell's popup colors. Apps use semantic names (bg-window,
+   text-fg, border-line...), so Light/Dark is a data-theme switch: on <html> for the desktop, or on one window that is
+   always dark (Terminal). --accent is set at runtime from Settings. The panel, dock, Overview and OSD stay dark. */
 :root {
   --accent: #e95420;
   --window: #fafafa;
   --view: #ffffff;
-  --header: #ebebeb;
-  --sidebar: #f2f2f2;
+  --header: #fafafa;
+  --sidebar: #ebebeb;
   --popover: #ffffff;
   --fg: #3d3d3d;
   --fg-dim: #7a7a7a;
   --line: rgb(0 0 0 / 0.12);
   --hover: rgb(0 0 0 / 0.06);
-  --shell: #2c2c2c;
+  --card: #ffffff;
+  --shell: #fafafa;
   color-scheme: light;
 }
-:root[data-theme="dark"] {
-  --window: #2c2c2c;
+[data-theme="dark"] {
+  --window: #242424;
   --view: #1e1e1e;
-  --header: #303030;
-  --sidebar: #262626;
+  --header: #242424;
+  --sidebar: #303030;
   --popover: #383838;
   --fg: #f2f2f2;
   --fg-dim: #a0a0a0;
   --line: rgb(255 255 255 / 0.12);
   --hover: rgb(255 255 255 / 0.08);
+  --card: #363636;
+  --shell: #2b2b2b;
   color-scheme: dark;
 }
 
 @theme inline {
-  --font-sans: "Ubuntu", system-ui, sans-serif;
-  --font-mono: "Ubuntu Mono", ui-monospace, monospace;
+  --font-sans: "Ubuntu Sans Variable", system-ui, sans-serif;
+  --font-mono: "Ubuntu Sans Mono Variable", ui-monospace, monospace;
   --color-accent: var(--accent);
   --color-window: var(--window);
   --color-view: var(--view);
@@ -43,6 +47,7 @@
   --color-fg-dim: var(--fg-dim);
   --color-line: var(--line);
   --color-hover: var(--hover);
+  --color-card: var(--card);
   --color-shell: var(--shell);
 }
 
@@ -137,6 +142,31 @@
   .field:focus {
     box-shadow: inset 0 0 0 2px var(--accent);
   }
+  /* GtkScale: 4px trough filled up to --fill, white knob (Yaru). */
+  .range {
+    appearance: none;
+    height: 20px;
+    background:
+      linear-gradient(var(--accent), var(--accent)) 0 50% / var(--fill) 4px no-repeat,
+      linear-gradient(var(--trough), var(--trough)) 0 50% / 100% 4px no-repeat;
+    --trough: color-mix(in srgb, var(--fg) 20%, transparent);
+  }
+  .range::-webkit-slider-thumb {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid rgb(0 0 0 / 0.2);
+    background: #fcfcfc;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  }
+  .range::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1px solid rgb(0 0 0 / 0.2);
+    background: #fcfcfc;
+  }
   .hdr-center:empty {
     display: none;
   }
@@ -157,11 +187,35 @@
     transform: translateY(-8px);
   }
 }
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+}
 @keyframes open {
   from {
     opacity: 0;
     transform: scale(0.92);
   }
+}
+/* The icon that grows and fades out over a launcher when it starts an app. */
+@keyframes launch {
+  to {
+    opacity: 0;
+    transform: scale(2);
+  }
+}
+/* The camera's flash. */
+@keyframes flash {
+  to {
+    opacity: 0;
+  }
+}
+.anim-flash {
+  animation: flash 400ms ease-out forwards;
+}
+.anim-launch {
+  animation: launch 350ms ease-out forwards;
 }
 .anim-pop {
   animation: fade-in 200ms ease-out;

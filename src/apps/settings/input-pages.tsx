@@ -2,36 +2,10 @@
 // Text, High Contrast, Reduce Animation); Privacy shows the browser's actual camera/microphone/location
 // permission for this page.
 import { useEffect, useState } from "react";
+import { emptyTrash } from "../../os/fs";
 import { useOS } from "../../os/store";
-import { Group, Row, Switch, set } from "./widgets";
-
-function Choice<T extends string | boolean>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: [T, string][];
-  onChange: (value: T) => void;
-  label: string;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex overflow-hidden rounded-md border border-line">
-      {options.map(([option, text]) => (
-        <button
-          key={text}
-          role="radio"
-          aria-checked={value === option}
-          onClick={() => onChange(option)}
-          className={`px-3 py-1.5 text-sm ${value === option ? "bg-accent text-white" : "hover:bg-hover"}`}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
+import { Dialog, Range } from "../../shell/chrome";
+import { Choice, Group, NavRow, Row, Select, Switch, set } from "./widgets";
 
 export function Mouse() {
   const { leftHanded, naturalScroll, pointerSpeed } = useOS((state) => state.settings);
@@ -52,15 +26,14 @@ export function Mouse() {
       </Group>
       <Group title="Mouse">
         <Row title="Pointer Speed">
-          <input
-            type="range"
+          <Range
             min={-1}
             max={1}
             step={0.1}
             value={pointerSpeed}
-            aria-label="Pointer Speed"
-            className="w-56 accent-accent"
-            onChange={(e) => set("pointerSpeed")(Number(e.target.value))}
+            label="Pointer Speed"
+            className="w-56"
+            onChange={set("pointerSpeed")}
           />
         </Row>
         <Row title="Natural Scrolling" subtitle="Scrolling moves the content, not the view">
@@ -75,7 +48,7 @@ export function Mouse() {
 }
 
 export function Accessibility() {
-  const { largeText, reduceMotion, highContrast } = useOS((state) => state.settings);
+  const { largeText, reduceMotion, highContrast, overamplify, volume } = useOS((state) => state.settings);
   return (
     <>
       <Group title="Seeing">
@@ -90,8 +63,15 @@ export function Accessibility() {
         </Row>
       </Group>
       <Group title="Hearing">
-        <Row title="Overamplification" subtitle="Allow volume above 100 %" disabled>
-          <Switch label="Overamplification" checked={false} disabled onChange={() => undefined} />
+        <Row title="Overamplification" subtitle="Allow volume above 100 %, at the cost of sound quality">
+          <Switch
+            label="Overamplification"
+            checked={overamplify}
+            onChange={(value) => {
+              set("overamplify")(value);
+              if (!value && volume > 100) set("volume")(100);
+            }}
+          />
         </Row>
       </Group>
     </>
@@ -126,7 +106,8 @@ function usePermission(name: string) {
 }
 
 export function Privacy() {
-  const { blankMinutes, lockNotifications } = useOS((state) => state.settings);
+  const { blankMinutes, lockNotifications, rememberRecent, trashDays } = useOS((state) => state.settings);
+  const [emptying, setEmptying] = useState(false);
   const camera = usePermission("camera");
   const microphone = usePermission("microphone");
   const location = usePermission("geolocation");
@@ -157,14 +138,45 @@ export function Privacy() {
       </Group>
       <Group title="File History & Trash">
         <Row title="File History" subtitle="Remember recently used files in Files › Recent">
-          <Switch label="File History" checked disabled onChange={() => undefined} />
+          <Switch label="File History" checked={rememberRecent} onChange={set("rememberRecent")} />
         </Row>
+        <Row title="Automatically Delete Trash Content">
+          <Select
+            label="Automatically Delete Trash Content"
+            value={trashDays}
+            options={[
+              [0, "Never"],
+              [1, "After 1 day"],
+              [7, "After 7 days"],
+              [30, "After 30 days"],
+            ]}
+            onChange={set("trashDays")}
+          />
+        </Row>
+        <NavRow title="Empty Trash…" onActivate={() => setEmptying(true)} />
       </Group>
       <Group title="Diagnostics">
         <Row title="Send Error Reports to Canonical" subtitle="Never — nothing leaves your browser">
           <Switch label="Send Error Reports" checked={false} disabled onChange={() => undefined} />
         </Row>
       </Group>
+      {emptying && (
+        <Dialog
+          title="Empty all items from Trash?"
+          body="All items in the Trash will be permanently deleted."
+          onCancel={() => setEmptying(false)}
+          actions={[
+            {
+              label: "Empty Trash",
+              style: "danger",
+              run: () => {
+                useOS.getState().updateFs(emptyTrash);
+                setEmptying(false);
+              },
+            },
+          ]}
+        />
+      )}
     </>
   );
 }
