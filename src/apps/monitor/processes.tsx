@@ -1,17 +1,20 @@
-// The Processes page: a sortable process table with app icons, a search bar (Ctrl+F or just type), a
+// The Processes page: a sortable process table (or tree) with app icons, a search bar (Ctrl+F or just type), a
 // right-click menu (Stop, Continue, End, Kill, Change Priority, Properties) and the End Process action bar.
 // Ending an app's process closes its window (asking to save first); killing closes it outright. Root
 // processes refuse, as they would without an administrator password.
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { ArrowDown, ArrowUp, Cog } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Cog } from "../../os/symbolic";
 import { appById } from "../registry";
 import { useOS, type MenuItem } from "../../os/store";
 import { Dialog } from "../../shell/chrome";
 import { StatusPage } from "../../shell/adw";
 import {
+  COLUMNS,
   formatBytes,
   NICE,
+  OPTIONS,
   processes,
+  processTree,
   sortProcesses,
   visibleProcesses,
   type Priority,
@@ -20,17 +23,10 @@ import {
   type SortKey,
   type ViewFilter,
 } from "./model";
+import { useOption } from "./preferences";
 
-const COLUMNS: { key: SortKey; label: string; numeric?: boolean; width?: string }[] = [
-  { key: "name", label: "Process Name" },
-  { key: "user", label: "User", width: "w-20" },
-  { key: "cpu", label: "% CPU", numeric: true, width: "w-[72px]" },
-  { key: "pid", label: "ID", numeric: true, width: "w-16" },
-  { key: "memory", label: "Memory", numeric: true, width: "w-24" },
-  { key: "diskRead", label: "Disk Read Total", numeric: true, width: "w-32" },
-  { key: "diskWrite", label: "Disk Write Total", numeric: true, width: "w-32" },
-  { key: "nice", label: "Priority", width: "w-20" },
-];
+const NAME_WIDTH = 180;
+const cores = navigator.hardwareConcurrency || 4;
 
 const BOOT = Date.now() - 42 * 60_000;
 const MIB = 1024 * 1024;
@@ -40,14 +36,35 @@ export const priorityOf = (nice: number): Priority =>
 
 type Confirm = { kind: "end" | "kill"; proc: Proc } | { kind: "denied"; proc: Proc; verb: string } | null;
 
+/** A cell's text, for every column but the name. */
+function cellText(proc: Proc, key: SortKey, iec: boolean, divide: boolean): string {
+  switch (key) {
+    case "cpu":
+      return (divide ? proc.cpu / cores : proc.cpu).toFixed(2);
+    case "memory":
+    case "diskRead":
+    case "diskWrite":
+      return formatBytes(proc[key] * MIB, iec);
+    case "nice":
+      return priorityOf(proc.nice);
+    case "started":
+      return new Date(proc.started).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
+    default:
+      return String(proc[key]);
+  }
+}
+
 export function Processes({
   filter,
+  tree,
   searching,
   setSearching,
   procState,
   setProcState,
 }: {
   filter: ViewFilter;
+  /** Lists children under the process that started them. */
+  tree: boolean;
   searching: boolean;
   setSearching: (searching: boolean) => void;
   procState: ProcState;
@@ -63,8 +80,21 @@ export function Processes({
   const search = useRef<HTMLInputElement>(null);
 
   const all = processes(windows, procState, BOOT);
-  const rows = sortProcesses(visibleProcesses(all, filter, searching ? query : ""), sort.key, sort.descending);
+  const isOn = useOption();
+  const columns = COLUMNS.filter((column, index) => !index || isOn(column));
+  const [iec, divide] = [isOn(OPTIONS.iec), isOn(OPTIONS.divide)];
+  const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
+  const sorted = sortProcesses(visibleProcesses(all, filter, searching ? query : ""), sort.key, sort.descending);
+  const layout = tree ? processTree(sorted, collapsed) : sorted.map((proc) => ({ proc, depth: 0, children: false }));
+  const rows = layout.map(({ proc }) => proc);
   const current = rows.find((proc) => proc.pid === selected) ?? null;
+  const expand = (pid: number, open: boolean) =>
+    setCollapsed((before) => {
+      const next = new Set(before);
+      if (open) next.delete(pid);
+      else next.add(pid);
+      return next;
+    });
 
   useEffect(() => {
     if (searching) search.current?.focus();
@@ -97,6 +127,9 @@ export function Processes({
     table.current?.focus();
   };
 
+  const ask = (kind: "end" | "kill", proc: Proc) =>
+    isOn(OPTIONS.alert) ? setConfirm({ kind, proc }) : signal(proc, kind);
+
   const menuFor = (proc: Proc): MenuItem[] => [
     { label: "Properties", shortcut: "Alt+Enter", action: () => setDetails("properties") },
     "separator",
@@ -105,8 +138,8 @@ export function Processes({
     { label: "Stop", shortcut: "Ctrl+S", disabled: proc.stopped, action: () => signal(proc, "stop") },
     { label: "Continue", shortcut: "Ctrl+C", disabled: !proc.stopped, action: () => signal(proc, "continue") },
     "separator",
-    { label: "End", shortcut: "Ctrl+E", action: () => setConfirm({ kind: "end", proc }) },
-    { label: "Kill", shortcut: "Ctrl+K", action: () => setConfirm({ kind: "kill", proc }) },
+    { label: "End", shortcut: "Ctrl+E", action: () => ask("end", proc) },
+    { label: "Kill", shortcut: "Ctrl+K", action: () => ask("kill", proc) },
   ];
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -115,8 +148,10 @@ export function Processes({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const next = rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))];
       if (next) setSelected(next.pid);
-    } else if (current && ctrl && event.key === "e") setConfirm({ kind: "end", proc: current });
-    else if (current && ctrl && event.key === "k") setConfirm({ kind: "kill", proc: current });
+    } else if (current && tree && (event.key === "ArrowRight" || event.key === "ArrowLeft"))
+      expand(current.pid, event.key === "ArrowRight");
+    else if (current && ctrl && event.key === "e") ask("end", current);
+    else if (current && ctrl && event.key === "k") ask("kill", current);
     else if (current && ctrl && event.key === "s") signal(current, "stop");
     else if (current && ctrl && event.key === "c") signal(current, "continue");
     else if (current && event.altKey && event.key === "Enter") setDetails("properties");
@@ -170,16 +205,20 @@ export function Processes({
         className="min-h-0 flex-1 overflow-auto bg-view outline-none"
       >
         {rows.length ? (
-          <table className="w-full min-w-[780px] table-fixed text-sm">
+          <table
+            className="w-full table-fixed text-sm"
+            style={{ minWidth: columns.reduce((sum, column) => sum + (column.width ?? NAME_WIDTH), 0) }}
+          >
             <thead className="sticky top-0 z-10 bg-view text-left text-xs">
               <tr className="border-b border-line">
-                {COLUMNS.map((column) => {
+                {columns.map((column) => {
                   const active = sort.key === column.key;
                   return (
                     <th
                       key={column.key}
                       aria-sort={active ? (sort.descending ? "descending" : "ascending") : "none"}
-                      className={`${column.width ?? ""} p-0 font-normal`}
+                      style={{ width: column.width }}
+                      className="p-0 font-normal"
                     >
                       <button
                         className={`flex w-full items-center gap-1 whitespace-nowrap px-3 py-1.5 hover:bg-hover ${column.numeric ? "justify-end" : ""} ${active ? "font-bold" : "text-fg-dim"}`}
@@ -197,7 +236,7 @@ export function Processes({
               </tr>
             </thead>
             <tbody>
-              {rows.map((proc) => {
+              {layout.map(({ proc, depth, children }) => {
                 const isSelected = proc.pid === selected;
                 const icon = proc.appId ? appById(proc.appId)?.icon : undefined;
                 return (
@@ -205,6 +244,8 @@ export function Processes({
                     key={proc.pid}
                     data-pid={proc.pid}
                     aria-selected={isSelected}
+                    aria-level={tree ? depth + 1 : undefined}
+                    aria-expanded={children ? !collapsed.has(proc.pid) : undefined}
                     onClick={() => setSelected(proc.pid)}
                     onDoubleClick={() => setDetails("properties")}
                     onContextMenu={(event) => {
@@ -214,7 +255,21 @@ export function Processes({
                     className={`${isSelected ? "bg-accent/20" : "hover:bg-hover"} ${proc.stopped ? "text-fg-dim" : ""}`}
                   >
                     <td className="truncate px-3 py-1.5">
-                      <span className="flex items-center gap-2">
+                      <span className="flex items-center gap-2" style={{ paddingLeft: depth * 18 }}>
+                        {tree && (
+                          <button
+                            aria-label={collapsed.has(proc.pid) ? "Expand" : "Collapse"}
+                            className={`-mx-1 rounded p-0.5 hover:bg-hover ${children ? "" : "invisible"}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              expand(proc.pid, collapsed.has(proc.pid));
+                            }}
+                          >
+                            <ChevronRight
+                              className={`size-3 transition-transform ${collapsed.has(proc.pid) ? "" : "rotate-90"}`}
+                            />
+                          </button>
+                        )}
                         {icon ? (
                           <img src={icon} alt="" className="size-4 shrink-0" />
                         ) : (
@@ -223,13 +278,14 @@ export function Processes({
                         <span className="truncate">{proc.name}</span>
                       </span>
                     </td>
-                    <td className="truncate px-3">{proc.user}</td>
-                    <td className="px-3 text-right tabular-nums">{proc.cpu.toFixed(2)}</td>
-                    <td className="px-3 text-right tabular-nums">{proc.pid}</td>
-                    <td className="px-3 text-right tabular-nums">{formatBytes(proc.memory * MIB)}</td>
-                    <td className="px-3 text-right tabular-nums">{formatBytes(proc.diskRead * MIB)}</td>
-                    <td className="px-3 text-right tabular-nums">{formatBytes(proc.diskWrite * MIB)}</td>
-                    <td className="truncate px-3">{priorityOf(proc.nice)}</td>
+                    {columns.slice(1).map((column) => (
+                      <td
+                        key={column.key}
+                        className={`truncate px-3 ${column.numeric ? "text-right tabular-nums" : ""}`}
+                      >
+                        {cellText(proc, column.key, iec, divide)}
+                      </td>
+                    ))}
                   </tr>
                 );
               })}
@@ -240,11 +296,7 @@ export function Processes({
         )}
       </div>
       <footer className="flex items-center justify-end gap-2 border-t border-line bg-header px-3 py-2">
-        <button
-          className="btn btn-danger"
-          disabled={!current}
-          onClick={() => current && setConfirm({ kind: "end", proc: current })}
-        >
+        <button className="btn btn-danger" disabled={!current} onClick={() => current && ask("end", current)}>
           End Process
         </button>
       </footer>
@@ -297,7 +349,7 @@ function Properties({ proc, onClose }: { proc: Proc; onClose: () => void }) {
   const rows: [string, string][] = [
     ["Process Name", proc.name],
     ["User", proc.user],
-    ["Status", proc.stopped ? "Stopped" : proc.cpu > 0.05 ? "Running" : "Sleeping"],
+    ["Status", proc.status],
     ["Memory", formatBytes(proc.memory * MIB)],
     ["Virtual Memory", formatBytes(proc.memory * 4.2 * MIB)],
     ["Resident Memory", formatBytes(proc.memory * 1.3 * MIB)],

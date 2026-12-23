@@ -2,7 +2,15 @@
 // Fs or throws FsError with the Linux errno text. Trash follows the freedesktop layout:
 // Trash/files/<name> holds the item, Trash/info/<name>.trashinfo stores "Path=<original>".
 
-export type FsNode = { type: "file" | "dir"; content?: string; mime?: string; mtime: number; size: number };
+export type FsNode = {
+  type: "file" | "dir";
+  content?: string;
+  mime?: string;
+  mtime: number;
+  size: number;
+  /** Set by `chmod +x` and "Executable as Program": the file can be run from Terminal. */
+  exec?: boolean;
+};
 export type Fs = Record<string, FsNode>;
 
 export const HOME = "/home/ubuntu";
@@ -28,6 +36,42 @@ const MIME: Record<string, string> = {
   gif: "image/gif",
   svg: "image/svg+xml",
   webp: "image/webp",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  csv: "text/csv",
+  log: "text/plain",
+  conf: "text/plain",
+  xml: "text/xml",
+  yml: "text/yaml",
+  yaml: "text/yaml",
+  toml: "text/plain",
+  c: "text/x-csrc",
+  h: "text/x-chdr",
+  cpp: "text/x-c++src",
+  rs: "text/rust",
+  go: "text/x-go",
+  java: "text/x-java",
+  ics: "text/calendar",
+  desktop: "application/x-desktop",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  tsv: "text/tab-separated-values",
+  pdf: "application/pdf",
+  zip: "application/zip",
+  mp3: "audio/mpeg",
+  ogg: "audio/ogg",
+  opus: "audio/ogg",
+  oga: "audio/ogg",
+  wav: "audio/wav",
+  flac: "audio/flac",
+  m4a: "audio/mp4",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  ogv: "video/ogg",
+  mkv: "video/x-matroska",
 };
 
 export const basename = (path: string) => path.slice(path.lastIndexOf("/") + 1) || "/";
@@ -75,12 +119,19 @@ function requireParentDir(fs: Fs, path: string) {
   if (stat(fs, dirname(path)).type !== "dir") throw new FsError("Not a directory");
 }
 
-export function write(fs: Fs, path: string, content: string, append = false): Fs {
+export function write(fs: Fs, path: string, content: string, append = false, mime = mimeOf(path)): Fs {
   const existing = fs[path];
   if (existing?.type === "dir") throw new FsError("Is a directory");
   if (!existing) requireParentDir(fs, path);
   const text = append && existing ? (existing.content ?? "") + content : content;
-  return { ...fs, [path]: { type: "file", content: text, mime: mimeOf(path), mtime: Date.now(), size: text.length } };
+  const node: FsNode = { type: "file", content: text, mime, mtime: Date.now(), size: text.length };
+  return { ...fs, [path]: existing?.exec ? { ...node, exec: true } : node };
+}
+
+/** Like write() for bytes kept in IndexedDB: `ref` stands for the content, `size` is the real one (see blobs.ts). */
+export function writeBlob(fs: Fs, path: string, ref: string, mime: string, size: number): Fs {
+  const next = write(fs, path, ref, false, mime);
+  return { ...next, [path]: { ...next[path]!, size } };
 }
 
 export function mkdir(fs: Fs, path: string, parents = false): Fs {
@@ -161,6 +212,16 @@ export function restore(fs: Fs, name: string): Fs {
   if (!fs[dir]) fs = mkdir(fs, dir, true);
   fs = mv(fs, join(TRASH_FILES, name), join(dir, uniqueName(fs, dir, basename(item.originalPath))));
   return rm(fs, join(TRASH_INFO, `${name}.trashinfo`));
+}
+
+/** Deletes trashed items whose DeletionDate is more than `days` ago (Settings › Privacy). */
+export function expireTrash(fs: Fs, days: number, now = Date.now()): Fs {
+  for (const { name } of trashed(fs)) {
+    const info = join(TRASH_INFO, `${name}.trashinfo`);
+    const deleted = Date.parse(fs[info]?.content?.match(/^DeletionDate=(.*)$/m)?.[1] ?? "");
+    if (now - deleted > days * 86_400_000) fs = rm(rm(fs, join(TRASH_FILES, name), true), info);
+  }
+  return fs;
 }
 
 export function emptyTrash(fs: Fs): Fs {

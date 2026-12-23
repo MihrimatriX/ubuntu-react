@@ -66,19 +66,41 @@ const DIGITS: Record<Base, RegExp> = {
   16: /^[\dA-Fa-f]+/,
 };
 
-type TokenizeOptions = { base?: Base; ans?: number };
+/** What letters stand for: the user's variables by name. */
+export type Variables = Record<string, number>;
+type TokenizeOptions = { base?: Base; ans?: number; variables?: Variables };
 
-export function tokenize(input: string, { base, ans = 0 }: TokenizeOptions = {}): Token[] {
+/** "name = sum" assigns the sum to a variable; names are letters that are not already a function or constant. */
+export function parseAssignment(input: string): { name: string; value: string } | null {
+  const parts = /^\s*([\p{L}_]+)\s*=\s*(.+)$/u.exec(input);
+  if (!parts) return null;
+  const [, name, value] = parts as unknown as [string, string, string];
+  if (WORDS.exec(name)?.[0] === name) throw new CalcError(`“${name}” is reserved`);
+  return { name, value };
+}
+
+export function tokenize(input: string, { base, ans = 0, variables = {} }: TokenizeOptions = {}): Token[] {
+  const names = Object.keys(variables).sort((a, b) => b.length - a.length);
   const source = input.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/\s+/g, "");
   const tokens: Token[] = [];
   for (let index = 0; index < source.length;) {
     const rest = source.slice(index);
     // Words before numbers: in hexadecimal "mod" must not start a number, and "e" is a digit, not Euler's.
-    const word = rest.match(base ? /^(mod|ans)/ : WORDS);
-    const number = word ? null : base ? rest.match(DIGITS[base]) : rest.match(/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/);
+    // The user's names win over shorter built-in ones: "energy" is not e × n × …
+    const builtIn = rest.match(base ? /^(mod|ans)/ : WORDS);
+    const variable = base
+      ? undefined
+      : names.find((name) => rest.startsWith(name) && name.length > (builtIn?.[0].length ?? 0));
+    const word = variable ? null : builtIn;
+    const number =
+      word || variable ? null : base ? rest.match(DIGITS[base]) : rest.match(/^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/);
     const previous = tokens.at(-1);
     const afterOperand = previous && (previous.kind === "num" || previous.value === ")" || POSTFIX.has(previous.value));
-    if (number) {
+    if (variable) {
+      if (afterOperand) tokens.push({ kind: "op", value: "*" });
+      tokens.push({ kind: "num", value: variables[variable]!, text: variable });
+      index += variable.length;
+    } else if (number) {
       if (afterOperand) tokens.push({ kind: "op", value: "*" });
       const text = number[0];
       tokens.push({ kind: "num", value: base ? parseInt(text, base) : Number(text), text });
@@ -197,12 +219,12 @@ function apply(op: string, args: number[]): number {
   }
 }
 
-export type EvalOptions = { degrees?: boolean; angle?: AngleUnit; ans?: number };
+export type EvalOptions = { degrees?: boolean; angle?: AngleUnit; ans?: number; variables?: Variables };
 
 export function evaluate(input: string, options: EvalOptions = {}): number {
   const unit = TO_RADIANS[options.angle ?? (options.degrees ? "degrees" : "radians")];
   const stack: number[] = [];
-  for (const token of toRpn(tokenize(input, { ans: options.ans }))) {
+  for (const token of toRpn(tokenize(input, { ans: options.ans, variables: options.variables }))) {
     if (token.kind === "num") stack.push(token.value);
     else if (token.kind === "fn") {
       if (!stack.length) throw new CalcError("Malformed expression");

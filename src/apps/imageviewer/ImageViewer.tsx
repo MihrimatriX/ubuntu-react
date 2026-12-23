@@ -1,22 +1,27 @@
 // Image Viewer (Loupe 46): the image on the window background with on-screen controls that appear while the
 // pointer moves (previous/next at the sides; rotate and zoom at the bottom), an Image Properties sidebar
-// (Alt+Enter), and Loupe's menu: Open, Show in Folder, Copy, Set as Background, Move to Trash (with Undo).
-// Zoom with the wheel or the keyboard, drag to pan, double-click toggles best fit and 100%. Image files
-// hold their URL as content; dropping image files from your computer copies them into ~/Pictures.
+// (Alt+Enter), and Loupe's menu: Open, Open With, Print, Show in Folder, Copy, Set as Background, Move to Trash (with
+// Undo). Zoom with the wheel or the keyboard, drag to pan, double-click toggles best fit and 100%, F11 fills the
+// screen. Image files hold their URL or a stored blob; dropped ones from your computer are copied into ~/Pictures.
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   FolderOpen,
+  Fullscreen,
   ImageIcon,
   Info,
   RotateCcw,
   RotateCw,
+  Unfullscreen,
   ZoomIn,
   ZoomOut,
-} from "lucide-react";
-import { HOME, basename, dirname, list, trash, uniqueName, write } from "../../os/fs";
+} from "../../os/symbolic";
+import { contentUrl } from "../../os/blobs";
+import { HOME, basename, dirname, list, trash } from "../../os/fs";
+import { printPage } from "../../os/print";
 import { useOS } from "../../os/store";
+import { hasRealFiles, importDrop } from "../../os/transfer";
 import { FilePicker } from "../../shell/FilePicker";
 import { HeaderSlot } from "../../shell/chrome";
 import { HeaderButton, MainMenu, StatusPage, toast, type ShortcutGroup } from "../../shell/adw";
@@ -29,8 +34,6 @@ const MAX_ZOOM = 20;
 type View = { zoom: number | "fit"; x: number; y: number; rotation: number };
 const FIT: View = { zoom: "fit", x: 0, y: 0, rotation: 0 };
 const PICTURES = `${HOME}/Pictures`;
-/** Larger drops would not fit the VFS's localStorage quota. */
-const MAX_DROP_BYTES = 2_000_000;
 
 const SHORTCUTS: ShortcutGroup[] = [
   {
@@ -39,6 +42,7 @@ const SHORTCUTS: ShortcutGroup[] = [
       ["Ctrl+O", "Open image"],
       ["Alt+Enter", "Image properties"],
       ["Ctrl+C", "Copy"],
+      ["Ctrl+P", "Print"],
       ["Delete", "Move to trash"],
       ["Ctrl+F8", "Set as background"],
     ],
@@ -59,6 +63,7 @@ const SHORTCUTS: ShortcutGroup[] = [
       ["Ctrl+-", "Zoom out"],
       ["Ctrl+0", "Best fit"],
       ["1", "Original size"],
+      ["F11", "Full screen"],
       ["R", "Rotate clockwise"],
       ["Shift+R", "Rotate counterclockwise"],
     ],
@@ -75,11 +80,15 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
   const [picking, setPicking] = useState(false);
   const [showProperties, setShowProperties] = useState(false);
   const [controls, setControls] = useState(false);
+  /** The room for the image; best fit follows it as the window changes size. */
+  const [room, setRoom] = useState({ w: 0, h: 0 });
   const [dropping, setDropping] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const node = path ? fs[path] : undefined;
+  const full = useOS((state) => !!state.windows.find((win) => win.id === windowId)?.full);
+  const setFull = (value: boolean) => useOS.getState().patchWindow(windowId, { full: value });
   const siblings = path
     ? list(fs, dirname(path))
         .map((name) => `${dirname(path)}/${name}`)
@@ -99,7 +108,16 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
   useEffect(() => {
     useOS.getState().patchWindow(windowId, { title: path && node ? basename(path) : "Image Viewer" });
   }, [path, node, windowId]);
-  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) =>
+      setRoom({ w: entry!.contentRect.width, h: entry!.contentRect.height }),
+    );
+    observer.observe(stage.current!);
+    return () => {
+      observer.disconnect();
+      clearTimeout(hideTimer.current);
+    };
+  }, []);
   // Back to the image (and its keyboard shortcuts) once the file chooser closes.
   useEffect(() => {
     if (!picking) root.current?.focus();
@@ -113,10 +131,9 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
   };
 
   const fitZoom = () => {
-    const box = stage.current?.getBoundingClientRect();
     const sideways = Math.abs(view.rotation / 90) % 2 === 1;
     const [w, h] = sideways ? [natural.h, natural.w] : [natural.w, natural.h];
-    return box ? Math.min(box.width / w, box.height / h, 1) : 1;
+    return room.w ? Math.min(room.w / w, room.h / h, 1) : 1;
   };
   const zoom = view.zoom === "fit" ? fitZoom() : view.zoom;
   /** Zooms by `factor`, keeping the point under the cursor (relative to the stage center) fixed. */
@@ -177,24 +194,18 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
 
   const showInFolder = () => path && useOS.getState().openApp("files", { filePath: dirname(path), newWindow: true });
 
-  async function dropFiles(files: FileList) {
-    const images = [...files].filter((file) => file.type.startsWith("image/"));
-    if (!images.length) return toast(windowId, "Only image files can be opened");
-    let first: string | null = null;
-    for (const file of images) {
-      if (file.size > MAX_DROP_BYTES) {
-        toast(windowId, `“${file.name}” is too large to copy (2 MB at most)`);
-        continue;
-      }
-      const url = await new Promise<string>((done) => {
-        const reader = new FileReader();
-        reader.onload = () => done(String(reader.result));
-        reader.readAsDataURL(file);
-      });
-      const target = `${PICTURES}/${uniqueName(useOS.getState().fs, PICTURES, file.name)}`;
-      useOS.getState().updateFs((current) => write(current, target, url));
-      first ??= target;
-    }
+  const print = () =>
+    path &&
+    node?.content &&
+    printPage(basename(path), (page) =>
+      Object.assign(page.createElement("img"), { src: contentUrl(node.content!), style: "max-width: 100%" }),
+    );
+
+  async function dropFiles(data: DataTransfer) {
+    if (![...data.items].some((item) => item.type.startsWith("image/")))
+      return toast(windowId, "Only image files can be opened");
+    const paths = await importDrop(PICTURES, data);
+    const first = paths.find((item) => useOS.getState().fs[item]?.mime?.startsWith("image/"));
     if (first) setPath(first);
   }
 
@@ -206,6 +217,8 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
       [ctrl && key === "o", () => setPicking(true)],
       [event.altKey && key === "enter", () => setShowProperties((shown) => !shown)],
       [ctrl && key === "c", copy],
+      [ctrl && key === "p", () => void print()],
+      [event.key === "Escape" && full, () => setFull(false)],
       [event.key === "Delete", moveToTrash],
       [ctrl && event.key === "F8", setAsBackground],
       [event.key === "ArrowLeft" || event.key === "PageUp", () => go(position - 1)],
@@ -233,7 +246,7 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
       tabIndex={0}
       onKeyDown={onKeyDown}
       onDragOver={(event) => {
-        if (![...event.dataTransfer.types].includes("Files")) return;
+        if (!hasRealFiles(event.dataTransfer)) return;
         event.preventDefault();
         setDropping(true);
       }}
@@ -241,7 +254,7 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
       onDrop={(event) => {
         event.preventDefault();
         setDropping(false);
-        void dropFiles(event.dataTransfer.files);
+        if (hasRealFiles(event.dataTransfer)) void dropFiles(event.dataTransfer);
       }}
     >
       <HeaderSlot windowId={windowId} side="end">
@@ -262,6 +275,8 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
         items={[
           { label: "Open…", shortcut: "Ctrl+O", action: () => setPicking(true) },
           { label: "New Window", action: () => useOS.getState().openApp("image-viewer", { newWindow: true }) },
+          { label: "Open With…", disabled: !hasImage, action: () => useOS.getState().setOpenWith(path) },
+          { label: "Print…", shortcut: "Ctrl+P", disabled: !hasImage, action: () => void print() },
           "separator",
           { label: "Show in Folder", disabled: !hasImage, action: showInFolder },
           { label: "Copy", shortcut: "Ctrl+C", disabled: !hasImage, action: copy },
@@ -285,7 +300,7 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
       >
         {hasImage ? (
           <img
-            src={node!.content}
+            src={contentUrl(node!.content!)}
             alt={basename(path!)}
             draggable={false}
             onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 })}
@@ -349,6 +364,14 @@ export default function ImageViewer({ windowId, filePath }: AppProps) {
               </button>
               <button aria-label="Zoom In" title="Zoom In" className={osd} onClick={() => zoomBy(1.25)}>
                 <ZoomIn className="size-4" />
+              </button>
+              <button
+                aria-label={full ? "Leave Full Screen" : "Full Screen"}
+                title={full ? "Leave Full Screen" : "Full Screen"}
+                className={osd}
+                onClick={() => setFull(!full)}
+              >
+                {full ? <Unfullscreen className="size-4" /> : <Fullscreen className="size-4" />}
               </button>
             </div>
           </div>

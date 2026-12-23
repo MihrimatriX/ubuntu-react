@@ -3,6 +3,7 @@
 // Text Editor → edit → Ctrl+S → `cat` in Terminal shows the edit. Run with the dev server up: bun run e2e
 import { chromium, type Page } from "playwright-core";
 import { launchOptions } from "./browser";
+import { logIn } from "./steps";
 
 const URL = process.env.URL ?? "http://localhost:5173";
 
@@ -24,13 +25,7 @@ page.on("pageerror", (error) => errors.push(error.message));
 try {
   await page.goto(URL);
   check(await page.getByLabel("Booting").isVisible(), "boot splash is shown");
-  await page
-    .getByRole("button", { name: /ubuntu/ })
-    .first()
-    .click({ timeout: 8000 });
-  await page.getByLabel("Password").fill("anything");
-  await page.keyboard.press("Enter");
-  await page.waitForSelector('[aria-label="Dock"]');
+  await logIn(page);
   check(true, "login with any password reaches the desktop");
 
   await page.keyboard.press("Control+Alt+t");

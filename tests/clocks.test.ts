@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, test } from "bun:test";
-import type { Alarm } from "../src/os/store";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { useOS, type Alarm } from "../src/os/store";
 import {
   alarmDue,
   cityOf,
@@ -9,8 +9,10 @@ import {
   offsetMinutes,
   relativeLabel,
   repeatLabel,
+  ringing,
   stopwatch,
   timers,
+  useRinging,
   useStopwatch,
   useTimers,
 } from "../src/apps/clocks/model";
@@ -106,5 +108,46 @@ describe("stopwatch and timers", () => {
     expect(useStopwatch.getState().running).toBe(false);
     stopwatch.lapOrClear();
     expect(useStopwatch.getState()).toMatchObject({ elapsed: 0, laps: [] });
+  });
+});
+
+describe("a ringing alarm", () => {
+  const alarm: Alarm = { id: 1, hour: 7, minute: 30, name: "Tea", days: [], enabled: true, snooze: 15 };
+  const saved = () => useOS.getState().settings.clocksAlarms[0]!;
+  beforeEach(() => {
+    useOS.getState().resetSystem();
+    useOS.getState().setSetting("clocksAlarms", [alarm]);
+  });
+  // The store is shared with the other test files.
+  afterEach(() => useOS.getState().resetSystem());
+
+  test("a one-off alarm switches itself off; its notification stays until it is answered", () => {
+    ringing.start(alarm);
+    expect(useRinging.getState().alarm?.name).toBe("Tea");
+    expect(saved().enabled).toBe(false);
+    expect(useOS.getState().notes[0]).toMatchObject({ title: "Tea", urgent: true });
+    ringing.stop();
+    expect(useRinging.getState().alarm).toBeNull();
+    expect(useOS.getState().notes).toEqual([]);
+    expect(saved().snoozedUntil).toBeUndefined();
+  });
+
+  test("Snooze in the notification rings again after the alarm's own delay", () => {
+    ringing.start(alarm);
+    const before = Date.now();
+    useOS
+      .getState()
+      .notes[0]!.actions!.find(({ label }) => label === "Snooze")!
+      .run();
+    expect(useRinging.getState().alarm).toBeNull();
+    expect(saved().snoozedUntil! - before).toBeGreaterThanOrEqual(15 * 60_000);
+    expect(saved().snoozedUntil! - before).toBeLessThan(15 * 60_000 + 1000);
+  });
+
+  test("Do Not Disturb does not hide it", () => {
+    useOS.getState().setSetting("dnd", true);
+    ringing.start(alarm);
+    expect(useOS.getState().toasts).toHaveLength(1);
+    ringing.stop();
   });
 });

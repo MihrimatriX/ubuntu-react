@@ -1,6 +1,7 @@
 // Loupe's Image Properties sidebar: location, image size and format, file size, and file dates.
 import { useEffect, useState } from "react";
-import { FolderOpen } from "lucide-react";
+import { contentUrl } from "../../os/blobs";
+import { FolderOpen } from "../../os/symbolic";
 import { basename, dirname, HOME, type FsNode } from "../../os/fs";
 import { formatBytes } from "../../lib/units";
 
@@ -51,7 +52,7 @@ export function Properties({
   size: { w: number; h: number };
   onShowInFolder: () => void;
 }) {
-  const url = node.content ?? "";
+  const url = contentUrl(node.content ?? "");
   const [bytes, setBytes] = useState<number | null>(() => dataUrlBytes(url));
 
   useEffect(() => {

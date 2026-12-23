@@ -2,10 +2,18 @@
 // dragging on empty space draws a selection box (hit-testing item rects); items are HTML5-draggable
 // and folders accept drops.
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { HOME, dirname } from "../../os/fs";
 import { fileIcon } from "../../os/icons";
 import { RenameField } from "../../shell/RenameField";
+import { Star, StarFilled } from "../../os/symbolic";
 import { acceptsPaths, dragPaths, dropPaths } from "./dnd";
 import { formatSize, nextSelection, type Entry, type SortKey } from "./entries";
+import { typeName } from "./types";
+
+/** Icon sizes in px per zoom step (Ctrl++ / Ctrl+−), as in Nautilus. */
+export const GRID_SIZES = [48, 56, 64, 96, 128, 168];
+const LIST_SIZES = [16, 20, 24, 32, 48, 64];
+export const ZOOM_DEFAULT = 2;
 
 type Props = {
   entries: Entry[];
@@ -21,6 +29,14 @@ type Props = {
   trashView: boolean;
   sort: { key: SortKey; descending: boolean };
   onSort: (key: SortKey) => void;
+  zoom: number;
+  onZoom: (step: number) => void;
+  starred: string[];
+  onStar: (path: string) => void;
+  /** Folder that receives files dropped on empty space; undefined where nothing can be dropped (Recent, Trash…). */
+  dropInto?: string;
+  /** Shows each item's folder (search results, Recent). */
+  showFolder?: boolean;
 };
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -31,6 +47,9 @@ export function FileView(props: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Box | null>(null);
   const ordered = entries.map((entry) => entry.path);
+  const gridSize = GRID_SIZES[props.zoom] ?? 64;
+  const listSize = LIST_SIZES[props.zoom] ?? 24;
+  const columns = "grid-cols-[minmax(0,1fr)_90px_130px_170px_32px]";
 
   function clickItem(event: React.MouseEvent, entry: Entry) {
     const modifiers = { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey };
@@ -101,17 +120,27 @@ export function FileView(props: Props) {
       role="listbox"
       aria-multiselectable
       tabIndex={-1}
-      className={`relative min-h-0 flex-1 overflow-auto bg-view p-2 outline-none ${view === "grid" ? "grid content-start gap-1 [grid-template-columns:repeat(auto-fill,minmax(104px,1fr))]" : ""}`}
+      className={`relative min-h-0 flex-1 overflow-auto bg-view p-2 outline-none ${view === "grid" ? "grid content-start gap-1" : ""}`}
+      style={
+        view === "grid"
+          ? { gridTemplateColumns: `repeat(auto-fill, minmax(${Math.max(gridSize + 40, 96)}px, 1fr))` }
+          : undefined
+      }
       onPointerDown={startBox}
+      onWheel={(e) => e.ctrlKey && props.onZoom(-Math.sign(e.deltaY))}
       onContextMenu={(e) => e.target === e.currentTarget && props.onBackgroundMenu(e)}
-      onDragOver={(e) => acceptsPaths(e) && e.preventDefault()}
+      onDragOver={(e) => props.dropInto && acceptsPaths(e) && e.preventDefault()}
+      onDrop={(e) => props.dropInto && dropPaths(e, props.dropInto)}
     >
       {view === "list" && (
-        <div className="sticky top-0 z-10 grid grid-cols-[1fr_120px_160px] border-b border-line bg-view px-2 py-1 text-xs font-bold text-fg-dim">
+        <div
+          className={`sticky -top-2 z-10 -mt-2 grid ${columns} border-b border-line bg-view px-2 py-1 text-xs font-bold text-fg-dim`}
+        >
           {(
             [
               ["name", "Name"],
               ["size", "Size"],
+              ["type", "Type"],
               ["mtime", props.trashView ? "Original Location" : "Modified"],
             ] as const
           ).map(([key, title]) => (
@@ -126,11 +155,6 @@ export function FileView(props: Props) {
           ))}
         </div>
       )}
-      {entries.length === 0 && (
-        <p className="pointer-events-none col-span-full mt-24 text-center text-fg-dim">
-          {props.trashView ? "Trash is Empty" : "Folder is Empty"}
-        </p>
-      )}
       {entries.map((entry) =>
         view === "grid" ? (
           <div
@@ -138,34 +162,60 @@ export function FileView(props: Props) {
             {...itemProps(entry)}
             className={`flex flex-col items-center gap-1 rounded-lg p-2 text-center text-sm ${active(entry)} ${dim(entry)}`}
           >
-            <img
-              src={fileIcon(entry.path, entry.node)}
-              alt=""
-              draggable={false}
-              className="pointer-events-none size-16 object-contain"
-            />
+            <span className="relative">
+              <img
+                src={fileIcon(entry.path, entry.node)}
+                alt=""
+                draggable={false}
+                className="pointer-events-none object-contain"
+                style={{ width: gridSize, height: gridSize }}
+              />
+              {props.starred.includes(entry.path) && (
+                <StarFilled className="absolute -right-3 top-0 size-4 text-accent" />
+              )}
+            </span>
             {label(entry, "line-clamp-2 break-all")}
           </div>
         ) : (
           <div
             key={entry.path}
             {...itemProps(entry)}
-            className={`grid grid-cols-[1fr_120px_160px] items-center rounded-md px-2 py-1 text-sm ${active(entry)} ${dim(entry)}`}
+            className={`group grid ${columns} items-center rounded-md px-2 py-1 text-sm ${active(entry)} ${dim(entry)}`}
           >
             <span className="flex min-w-0 items-center gap-2">
               <img
                 src={fileIcon(entry.path, entry.node)}
                 alt=""
                 draggable={false}
-                className="pointer-events-none size-6 object-contain"
+                className="pointer-events-none object-contain"
+                style={{ width: listSize, height: listSize }}
               />
-              {label(entry, "truncate")}
+              <span className="min-w-0 flex-1">
+                {label(entry, "block truncate")}
+                {props.showFolder && (
+                  <span className="block truncate text-xs text-fg-dim">{dirname(entry.path).replace(HOME, "~")}</span>
+                )}
+              </span>
             </span>
             <span className="text-fg-dim">{formatSize(entry.node)}</span>
+            <span className="truncate pr-2 text-fg-dim">{typeName(entry.node)}</span>
             <span className="truncate text-fg-dim">
               {entry.origin ??
                 new Date(entry.node.mtime).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
             </span>
+            {!props.trashView && (
+              <button
+                aria-label={props.starred.includes(entry.path) ? `Unstar ${entry.name}` : `Star ${entry.name}`}
+                className={`grid size-6 place-items-center rounded hover:bg-hover ${props.starred.includes(entry.path) ? "text-accent" : "opacity-0 focus:opacity-100 group-hover:opacity-60"}`}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onStar(entry.path);
+                }}
+              >
+                {props.starred.includes(entry.path) ? <StarFilled className="size-4" /> : <Star className="size-4" />}
+              </button>
+            )}
           </div>
         ),
       )}

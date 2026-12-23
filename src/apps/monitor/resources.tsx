@@ -1,7 +1,8 @@
-// The Resources page: CPU (one line per logical core), Memory and Swap, and Network history graphs over the
-// last 60 seconds, each with GNOME's legend of colour swatches and current values underneath.
+// The Resources page: CPU (one line per logical core, or stacked areas), Memory and Swap, and Network history
+// graphs over the last 60 samples, each with GNOME's legend of colour swatches and current values underneath.
 import type { ReactNode } from "react";
-import { formatBytes, SAMPLES } from "./model";
+import { formatBytes, formatRate, OPTIONS, SAMPLES } from "./model";
+import { useOption } from "./preferences";
 
 export type History = {
   cpu: number[][];
@@ -31,16 +32,24 @@ function Graph({
   series,
   max,
   axis,
+  stacked,
 }: {
   label: string;
   series: { values: number[]; color: string }[];
   max: number;
   axis: (value: number) => string;
+  /** Fills the area of each series on top of the ones before it. */
+  stacked?: boolean;
 }) {
   const line = (values: number[]) =>
     values
       .map((value, index) => `${(index / (SAMPLES - 1)) * 600},${150 - (Math.min(value, max) / max) * 148}`)
       .join(" ");
+  const totals = series.map((_, last) =>
+    Array.from({ length: SAMPLES }, (__, at) =>
+      series.slice(0, last + 1).reduce((sum, { values }) => sum + (values[at] ?? 0), 0),
+    ),
+  );
   return (
     <div className="flex gap-2">
       <svg
@@ -56,17 +65,24 @@ function Graph({
         {[100, 200, 300, 400, 500].map((x) => (
           <line key={x} x1={x} x2={x} y1="0" y2="150" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
         ))}
-        {series.map(({ values, color }, index) => (
-          <polyline
-            key={index}
-            points={line(values)}
-            fill="none"
-            stroke={color}
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-            vectorEffect="non-scaling-stroke"
-          />
-        ))}
+        {stacked
+          ? // The tallest area first, so each one below covers its part of it.
+            [...totals.keys()]
+              .reverse()
+              .map((index) => (
+                <polygon key={index} points={`0,150 ${line(totals[index]!)} 600,150`} fill={series[index]!.color} />
+              ))
+          : series.map(({ values, color }, index) => (
+              <polyline
+                key={index}
+                points={line(values)}
+                fill="none"
+                stroke={color}
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
       </svg>
       <div className="flex w-14 flex-col justify-between py-0.5 text-right text-[11px] text-fg-dim tabular-nums">
         <span>{axis(max)}</span>
@@ -77,14 +93,14 @@ function Graph({
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, seconds, children }: { title: string; seconds: number; children: ReactNode }) {
   return (
     <section className="mb-6">
       <h3 className="mb-2 text-sm font-bold">{title}</h3>
       {children}
       <div className="mr-16 mt-1 flex justify-between text-[11px] text-fg-dim">
-        <span>60 seconds</span>
-        <span>30</span>
+        <span>{seconds} seconds</span>
+        <span>{seconds / 2}</span>
         <span>0</span>
       </div>
     </section>
@@ -111,19 +127,27 @@ function Legend({ color, title, value, ring }: { color: string; title: string; v
   );
 }
 
-export function Resources({ history }: { history: History }) {
+export function Resources({ history, seconds }: { history: History; seconds: number }) {
+  const isOn = useOption();
+  const stacked = isOn(OPTIONS.stacked);
+  const iec = isOn(OPTIONS.iec);
   const memory = history.memory.at(-1)!;
   const swap = history.swap.at(-1)!;
   const networkMax = Math.max(1000, ...history.received, ...history.sent) * 1.2;
-  const rate = (bytes: number) => `${formatBytes(bytes)}/s`;
+  const rate = (bytes: number) => formatRate(bytes, isOn(OPTIONS.bits));
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6">
-      <Section title="CPU">
+      <Section title="CPU" seconds={seconds}>
         <Graph
           label="CPU"
           max={100}
+          stacked={stacked}
           axis={(value) => `${Math.round(value)} %`}
-          series={history.cpu.map((values, index) => ({ values, color: CPU_COLORS[index % CPU_COLORS.length]! }))}
+          series={history.cpu.map((values, index) => ({
+            // Stacked, the areas add up to the whole machine's load.
+            values: stacked ? values.map((value) => value / history.cpu.length) : values,
+            color: CPU_COLORS[index % CPU_COLORS.length]!,
+          }))}
         />
       </Section>
       <div className="-mt-3 mb-6 grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-2">
@@ -137,7 +161,7 @@ export function Resources({ history }: { history: History }) {
         ))}
       </div>
 
-      <Section title="Memory and Swap">
+      <Section title="Memory and Swap" seconds={seconds}>
         <Graph
           label="Memory and Swap"
           max={100}
@@ -153,17 +177,17 @@ export function Resources({ history }: { history: History }) {
           color={MEMORY_COLOR}
           ring={memory}
           title="Memory"
-          value={`${formatBytes((memory / 100) * TOTAL_MEMORY)} (${memory.toFixed(1)}%) of ${formatBytes(TOTAL_MEMORY)}`}
+          value={`${formatBytes((memory / 100) * TOTAL_MEMORY, iec)} (${memory.toFixed(1)}%) of ${formatBytes(TOTAL_MEMORY, iec)}`}
         />
         <Legend
           color={SWAP_COLOR}
           ring={swap}
           title="Swap"
-          value={`${formatBytes((swap / 100) * TOTAL_SWAP)} (${swap.toFixed(1)}%) of ${formatBytes(TOTAL_SWAP)}`}
+          value={`${formatBytes((swap / 100) * TOTAL_SWAP, iec)} (${swap.toFixed(1)}%) of ${formatBytes(TOTAL_SWAP, iec)}`}
         />
       </div>
 
-      <Section title="Network">
+      <Section title="Network" seconds={seconds}>
         <Graph
           label="Network"
           max={networkMax}

@@ -1,0 +1,2 @@
+# LF everywhere, so Prettier and the Docker build see the same files on Windows and Linux
+* text=auto eol=lf

@@ -1,0 +1,21 @@
+# Weekly updates, one pull request per ecosystem; security fixes come as soon as they are published.
+version: 2
+updates:
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      packages:
+        patterns: ["*"]
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1 only; `tsc` itself runs from @typescript/native.
+      - dependency-name: typescript
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

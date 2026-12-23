@@ -3,7 +3,7 @@
 // a satisfied number opens its neighbours, and the arrow keys with Space and F play from the keyboard.
 // The first click is always safe; best times are kept per field size and shown under Scores.
 import { useEffect, useRef, useState } from "react";
-import { Clock, Flag, Pause, Play } from "lucide-react";
+import { Timer, Flag, Pause, Play } from "../../os/symbolic";
 import {
   addScore,
   chord,
@@ -316,7 +316,7 @@ function Game({ size, onChangeSize }: { size: Size; onChangeSize: () => void }) 
           {flagCount(board)}/{mines}
         </span>
         <span className="flex items-center gap-2 tabular-nums" title="Time">
-          <Clock className="size-5" />
+          <Timer className="size-5" />
           {clock(seconds)}
         </span>
         {over ? (

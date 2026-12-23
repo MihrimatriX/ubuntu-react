@@ -17,9 +17,12 @@ export type Win = {
   z: number;
   filePath?: string;
   args?: string[];
-  dirty?: boolean;
+  /** Unsaved changes, or programs that closing would kill. */
+  dirty?: boolean | "running";
   confirmClose?: boolean;
   above?: boolean;
+  /** Full screen (F11): covers the top bar and the dock, whatever `state` says. */
+  full?: boolean;
 };
 
 type OpenOptions = { filePath?: string; args?: string[]; newWindow?: boolean };
@@ -39,7 +42,7 @@ export type WindowSlice = {
   moveWindow: (id: string, rect: Rect) => void;
   patchWindow: (
     id: string,
-    patch: Partial<Pick<Win, "title" | "dirty" | "filePath" | "confirmClose" | "above">>,
+    patch: Partial<Pick<Win, "title" | "dirty" | "filePath" | "confirmClose" | "above" | "full">>,
   ) => void;
   activateApp: (appId: string) => void;
   switchWorkspace: (index: number) => void;
@@ -54,8 +57,17 @@ export const focusedWindow = (state: Pick<OSState, "windows" | "workspace">): Wi
     .filter((win) => !win.minimized && win.workspace === state.workspace)
     .reduce<Win | undefined>((top, win) => (!top || win.z > top.z ? win : top), undefined);
 
-export const workspaceCount = (state: Pick<OSState, "windows" | "workspace">) =>
-  Math.max(...state.windows.map((win) => win.workspace + 2), state.workspace + 1, 1);
+/** A full-screen window is in front, so the top bar and the dock stay out of its way. */
+export const isFullscreen = (state: OSState) => state.overlay === "none" && !!focusedWindow(state)?.full;
+
+export const workspaceCount = ({
+  windows,
+  workspace,
+  settings,
+}: Pick<OSState, "windows" | "workspace" | "settings">) =>
+  settings.dynamicWorkspaces
+    ? Math.max(...windows.map((win) => win.workspace + 2), workspace + 1, 1)
+    : Math.max(...windows.map((win) => win.workspace + 1), workspace + 1, settings.fixedWorkspaces);
 
 /** Drops empty workspaces (except the active one) so there is exactly one trailing empty workspace. */
 export function compactWorkspaces(windows: Win[], active: number): { windows: Win[]; workspace: number } {
@@ -80,8 +92,10 @@ export const createWindowSlice: StateCreator<OSState, [], [], WindowSlice> = (se
   const update = (id: string, patch: (win: Win) => Partial<Win>) =>
     set((state) => ({ windows: state.windows.map((win) => (win.id === id ? { ...win, ...patch(win) } : win)) }));
   const raise = (id: string) => update(id, () => ({ z: topZ(get().windows) + 1, minimized: false }));
-  const remove = (keep: (win: Win) => boolean) =>
-    set((state) => compactWorkspaces(state.windows.filter(keep), state.workspace));
+  /** With a fixed number of workspaces (Settings › Multitasking) empty ones stay where they are. */
+  const settle = (windows: Win[], workspace: number) =>
+    get().settings.dynamicWorkspaces ? compactWorkspaces(windows, workspace) : { windows, workspace };
+  const remove = (keep: (win: Win) => boolean) => set((state) => settle(state.windows.filter(keep), state.workspace));
 
   return {
     windows: [],
@@ -142,23 +156,26 @@ export const createWindowSlice: StateCreator<OSState, [], [], WindowSlice> = (se
       const state = get();
       const mine = state.windows.filter((win) => win.appId === appId);
       if (mine.length === 0) return void get().openApp(appId);
-      if (focusedWindow(state)?.appId === appId) {
-        return set({ windows: state.windows.map((win) => (win.appId === appId ? { ...win, minimized: true } : win)) });
+      const focused = focusedWindow(state);
+      if (focused?.appId === appId) {
+        // Several windows: go through them, longest unused first. A single one minimizes.
+        if (mine.length > 1 && state.settings.dockClickAction !== "minimize")
+          return get().focusWindow(mine.reduce((oldest, win) => (win.z < oldest.z ? win : oldest)).id);
+        if (state.settings.dockClickAction !== "focus-or-previews") get().minimizeWindow(focused.id);
+        return;
       }
-      const top = mine.reduce((best, win) => (win.z > best.z ? win : best));
-      mine.forEach((win) => win.id !== top.id && win.workspace === top.workspace && raise(win.id));
-      get().focusWindow(top.id);
+      get().focusWindow(mine.reduce((best, win) => (win.z > best.z ? win : best)).id);
     },
 
     switchWorkspace(index) {
       const state = get();
       const target = Math.min(Math.max(index, 0), workspaceCount(state) - 1);
-      set(compactWorkspaces(state.windows, target));
+      set(settle(state.windows, target));
     },
 
     moveToWorkspace(id, index) {
       const windows = get().windows.map((win) => (win.id === id ? { ...win, workspace: index } : win));
-      set(compactWorkspaces(windows, get().workspace));
+      set(settle(windows, get().workspace));
     },
 
     showDesktop() {

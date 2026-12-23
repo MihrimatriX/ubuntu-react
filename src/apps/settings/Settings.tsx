@@ -26,7 +26,7 @@ import {
   Volume2,
   Wifi as WifiIcon,
   Zap,
-} from "lucide-react";
+} from "../../os/symbolic";
 import { useOS } from "../../os/store";
 import { focusedWindow } from "../../os/windows";
 import { MainMenu, StatusPage } from "../../shell/adw";
@@ -35,66 +35,42 @@ import type { AppProps } from "../registry";
 import { Apps, Color, Network, OnlineAccounts, Printers, SearchPanel, Sharing } from "./more-pages";
 import { Accessibility, Mouse, Privacy } from "./input-pages";
 import { Appearance, Keyboard, Sound, UbuntuDesktop } from "./pages";
+import { PANEL_INDEX, type PanelInfo } from "./panels";
 import { SUBPAGES, System } from "./system";
 import { Bluetooth, Displays, Multitasking, Notifications, Power, Wifi } from "./system-pages";
 import { NavContext } from "./widgets";
 
-type Panel = { id: string; label: string; icon: ReactNode; page: FC; aliases?: string };
+type Panel = PanelInfo & { icon: ReactNode; page: FC };
+
+const PAGES: Record<string, [icon: ReactNode, page: FC]> = {
+  network: [<NetworkIcon />, Network],
+  wifi: [<WifiIcon />, Wifi],
+  bluetooth: [<BluetoothIcon />, Bluetooth],
+  displays: [<Monitor />, Displays],
+  sound: [<Volume2 />, Sound],
+  power: [<Zap />, Power],
+  multitasking: [<LayoutGrid />, Multitasking],
+  appearance: [<Palette />, Appearance],
+  "ubuntu-desktop": [<PanelLeft />, UbuntuDesktop],
+  apps: [<AppWindow />, Apps],
+  notifications: [<Bell />, Notifications],
+  search: [<Search />, SearchPanel],
+  "online-accounts": [<UserRound />, OnlineAccounts],
+  sharing: [<Share2 />, Sharing],
+  mouse: [<MouseIcon />, Mouse],
+  keyboard: [<KeyboardIcon />, Keyboard],
+  color: [<SwatchBook />, Color],
+  printers: [<Printer />, Printers],
+  accessibility: [<AccessibilityIcon />, Accessibility],
+  privacy: [<Shield />, Privacy],
+  system: [<Settings2 />, System],
+};
 
 /** Ubuntu 24.04's panel list, in order. */
-export const PANELS: Panel[] = [
-  { id: "network", label: "Network", icon: <NetworkIcon />, page: Network, aliases: "wired ethernet vpn proxy" },
-  { id: "wifi", label: "Wi-Fi", icon: <WifiIcon />, page: Wifi, aliases: "wireless" },
-  { id: "bluetooth", label: "Bluetooth", icon: <BluetoothIcon />, page: Bluetooth },
-  { id: "displays", label: "Displays", icon: <Monitor />, page: Displays, aliases: "resolution scale night light" },
-  { id: "sound", label: "Sound", icon: <Volume2 />, page: Sound, aliases: "volume audio" },
-  { id: "power", label: "Power", icon: <Zap />, page: Power, aliases: "battery blank" },
-  {
-    id: "multitasking",
-    label: "Multitasking",
-    icon: <LayoutGrid />,
-    page: Multitasking,
-    aliases: "hot corner workspaces",
-  },
-  {
-    id: "appearance",
-    label: "Appearance",
-    icon: <Palette />,
-    page: Appearance,
-    aliases: "dark style accent background wallpaper",
-  },
-  { id: "ubuntu-desktop", label: "Ubuntu Desktop", icon: <PanelLeft />, page: UbuntuDesktop, aliases: "dock icons" },
-  { id: "apps", label: "Apps", icon: <AppWindow />, page: Apps, aliases: "applications default permissions" },
-  { id: "notifications", label: "Notifications", icon: <Bell />, page: Notifications, aliases: "do not disturb" },
-  { id: "search", label: "Search", icon: <Search />, page: SearchPanel },
-  { id: "online-accounts", label: "Online Accounts", icon: <UserRound />, page: OnlineAccounts, aliases: "google" },
-  { id: "sharing", label: "Sharing", icon: <Share2 />, page: Sharing, aliases: "device name media file" },
-  { id: "mouse", label: "Mouse & Touchpad", icon: <MouseIcon />, page: Mouse, aliases: "pointer scroll" },
-  { id: "keyboard", label: "Keyboard", icon: <KeyboardIcon />, page: Keyboard, aliases: "shortcuts input" },
-  { id: "color", label: "Color", icon: <SwatchBook />, page: Color, aliases: "profile calibration" },
-  { id: "printers", label: "Printers", icon: <Printer />, page: Printers },
-  {
-    id: "accessibility",
-    label: "Accessibility",
-    icon: <AccessibilityIcon />,
-    page: Accessibility,
-    aliases: "large text contrast animation",
-  },
-  {
-    id: "privacy",
-    label: "Privacy & Security",
-    icon: <Shield />,
-    page: Privacy,
-    aliases: "screen lock camera location",
-  },
-  {
-    id: "system",
-    label: "System",
-    icon: <Settings2 />,
-    page: System,
-    aliases: "about date time region language users remote ssh reset device",
-  },
-];
+export const PANELS: Panel[] = PANEL_INDEX.map((panel) => {
+  const [icon, page] = PAGES[panel.id]!;
+  return { ...panel, icon, page };
+});
 
 /** Old deep-link ids → panel or "panel/sub" path. */
 const ALIASES: Record<string, string> = {

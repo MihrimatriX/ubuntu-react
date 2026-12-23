@@ -1,12 +1,10 @@
 // Entry: loads fonts, mirrors theme/accent settings onto <html>, and renders the current session screen.
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource/ubuntu/300.css";
-import "@fontsource/ubuntu/400.css";
-import "@fontsource/ubuntu/500.css";
-import "@fontsource/ubuntu/700.css";
-import "@fontsource/ubuntu-mono/400.css";
-import "@fontsource/ubuntu-mono/700.css";
+import "@fontsource-variable/ubuntu-sans/wght.css";
+import "@fontsource-variable/ubuntu-sans-mono/wght.css";
+import { loadBlobs } from "./os/blobs";
+import { startJournal } from "./os/journal";
 import { useOS } from "./os/store";
 import { Desktop } from "./shell/Desktop";
 import { BootSplash, LockScreen, LoginScreen, PowerOff } from "./shell/Session";
@@ -40,4 +38,7 @@ function Root() {
   );
 }
 
+startJournal();
+const { fs, settings } = useOS.getState();
+await loadBlobs(new Set([...Object.values(fs).map((node) => node.content ?? ""), settings.wallpaper]));
 createRoot(document.getElementById("root")!).render(<Root />);

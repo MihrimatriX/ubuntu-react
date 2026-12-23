@@ -1,7 +1,7 @@
 // World: one row per saved location with its local time, how far ahead/behind it is and a sun/moon for
 // day/night; "+" searches every IANA time zone the browser knows.
 import { useMemo, useState } from "react";
-import { Globe, Moon, Sun, X } from "lucide-react";
+import { Globe, MoonNight, SunDay, X } from "../../os/symbolic";
 import { useOS } from "../../os/store";
 import { Dialog } from "../../shell/chrome";
 import { StatusPage } from "../../shell/adw";
@@ -38,9 +38,9 @@ export function World({ adding, setAdding }: PageProps) {
             {zones.map((zone) => (
               <li key={zone} className="flex min-h-16 items-center gap-4 px-4 py-2">
                 {isDaytime(zone, now) ? (
-                  <Sun aria-label="Day" className="size-5 shrink-0 text-fg-dim" />
+                  <SunDay aria-label="Day" className="size-5 shrink-0 text-fg-dim" />
                 ) : (
-                  <Moon aria-label="Night" className="size-5 shrink-0 text-fg-dim" />
+                  <MoonNight aria-label="Night" className="size-5 shrink-0 text-fg-dim" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-bold">{cityOf(zone)}</div>

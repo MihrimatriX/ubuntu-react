@@ -2,19 +2,20 @@
 // ref, so minimizing or switching tabs never loses scrollback; a ResizeObserver refits the active tab. The
 // header has Find (Ctrl+Shift+F) and the ☰ menu (zoom, Read-Only, Preferences); the profile — color scheme,
 // font size, cursor shape and blinking — is persisted and applied to every open tab at once.
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Plus, Search, X } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, Plus, Search, X } from "../../os/symbolic";
 import "@xterm/xterm/css/xterm.css";
 import { HOME } from "../../os/fs";
 import { useOS, type MenuItem } from "../../os/store";
-import { HeaderSlot, reorder, TabStrip } from "../../shell/chrome";
+import { Dialog, HeaderSlot, reorder, Switch, TabStrip } from "../../shell/chrome";
 import type { AppProps } from "../registry";
+import { quote } from "../../lib/expand";
 import { SCHEMES, TermSession, type SchemeId, type TermPrefs } from "./session";
-import { MainMenu, PrefGroup, PrefRow, type ShortcutGroup } from "../../shell/adw";
-import { Switch } from "../../shell/chrome";
+import { MainMenu, PreferencesDialog, PrefGroup, PrefRow, type ShortcutGroup } from "../../shell/adw";
 
 let tabCounter = 0;
-const FONT = '15px "Ubuntu Mono"';
+type Tab = { id: number; title: string; busy?: boolean };
+const FONT = '15px "Ubuntu Sans Mono Variable"';
 const MIN_FONT = 8;
 const MAX_FONT = 36;
 
@@ -62,18 +63,22 @@ export default function TerminalApp({ windowId, args }: AppProps) {
     blink: settings.termBlink,
   };
   const prefsKey = JSON.stringify(prefs);
-  const [tabs, setTabs] = useState(() => [{ id: ++tabCounter, title: `ubuntu@${host}: ~` }]);
+  const [tabs, setTabs] = useState<Tab[]>(() => [{ id: ++tabCounter, title: `ubuntu@${host}: ~` }]);
+  /** The tab whose running program is about to be killed. */
+  const [closing, setClosing] = useState<number | null>(null);
   const [search, setSearch] = useState<{ query: string; matchCase: boolean; missing: boolean } | null>(null);
   const [readOnly, setReadOnly] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
-  const [active, setActive] = useState(tabs[0]!.id);
-  // xterm measures the cell size once; opening it before Ubuntu Mono has loaded misaligns every column.
+  const [active, setActive] = useState(() => tabs[0]!.id);
+  // xterm measures the cell size once; opening it before the font has loaded misaligns every column.
   const [fontReady, setFontReady] = useState(() => document.fonts.check(FONT));
   useEffect(() => {
     if (!fontReady)
       Promise.all([document.fonts.load(FONT), document.fonts.load(`bold ${FONT}`)]).finally(() => setFontReady(true));
   }, [fontReady]);
   const sessions = useRef(new Map<number, TermSession>());
+  /** args[1] is a program for the first tab. */
+  const launched = useRef(false);
   const hosts = useRef(new Map<number, HTMLDivElement>());
   const container = useRef<HTMLDivElement>(null);
 
@@ -82,16 +87,18 @@ export default function TerminalApp({ windowId, args }: AppProps) {
     setTabs((current) => [...current, { id, title: `ubuntu@${host}: ~` }]);
     setActive(id);
   };
-  const closeTab = (id: number) => {
+  const closeTab = (id: number, force = false) => {
+    if (!force && tabs.find((tab) => tab.id === id)?.busy) return setClosing(id);
+    setClosing(null);
     sessions.current.get(id)?.dispose();
     sessions.current.delete(id);
-    setTabs((current) => {
-      const rest = current.filter((tab) => tab.id !== id);
-      if (!rest.length) useOS.getState().closeWindow(windowId);
-      else setActive((current) => (current === id ? rest.at(-1)!.id : current));
-      return rest;
-    });
+    setTabs((current) => current.filter((tab) => tab.id !== id));
   };
+  // The last tab takes the window with it; closing the active one shows the newest that is left.
+  useEffect(() => {
+    if (!tabs.length) useOS.getState().closeWindow(windowId);
+    else if (!tabs.some((tab) => tab.id === active)) setActive(tabs.at(-1)!.id);
+  }, [tabs, active, windowId]);
 
   // Create a session for every tab host that does not have one yet.
   useEffect(() => {
@@ -104,13 +111,16 @@ export default function TerminalApp({ windowId, args }: AppProps) {
         args?.[0] ?? HOME,
         {
           onTitle: (title) => setTabs((current) => current.map((t) => (t.id === tab.id ? { ...t, title } : t))),
-          onExit: () => closeTab(tab.id),
+          onExit: () => closeTab(tab.id, true),
+          onBusy: (busy) => setTabs((current) => current.map((t) => (t.id === tab.id ? { ...t, busy } : t))),
         },
         prefs,
       );
       session.term.options.disableStdin = readOnly;
       session.term.attachCustomKeyEventHandler((event) => (event.type === "keydown" ? !keys.current(event) : true));
       sessions.current.set(tab.id, session);
+      if (args?.[1] && !launched.current) session.launch(quote(args[1]));
+      launched.current = true;
     }
   });
 
@@ -118,7 +128,10 @@ export default function TerminalApp({ windowId, args }: AppProps) {
     const session = sessions.current.get(active);
     session?.resize();
     session?.term.focus();
-    useOS.getState().patchWindow(windowId, { title: tabs.find((tab) => tab.id === active)?.title ?? "Terminal" });
+    useOS.getState().patchWindow(windowId, {
+      title: tabs.find((tab) => tab.id === active)?.title ?? "Terminal",
+      dirty: tabs.some((tab) => tab.busy) && "running",
+    });
   }, [active, tabs, windowId]);
 
   useEffect(() => {
@@ -183,17 +196,25 @@ export default function TerminalApp({ windowId, args }: AppProps) {
     return true;
   };
 
-  useEffect(() => {
-    sessions.current.forEach((session) => session.applyPrefs(prefs));
-  }, [prefsKey]);
+  const applyPrefs = useEffectEvent(() => sessions.current.forEach((session) => session.applyPrefs(prefs)));
+  useEffect(() => applyPrefs(), [prefsKey]);
   useEffect(() => {
     sessions.current.forEach((session) => (session.term.options.disableStdin = readOnly));
   }, [readOnly]);
 
   function terminalMenu(): MenuItem[] {
-    const term = sessions.current.get(active)?.term;
+    const session = sessions.current.get(active);
+    const term = session?.term;
     const selection = term?.getSelection() ?? "";
+    const link = session?.link;
     return [
+      ...(link
+        ? ([
+            { label: "Open Link", action: () => session.openLink(link) },
+            { label: "Copy Link Address", action: () => navigator.clipboard?.writeText(link) },
+            "separator",
+          ] as MenuItem[])
+        : []),
       {
         label: "Copy",
         shortcut: "Shift+Ctrl+C",
@@ -238,6 +259,7 @@ export default function TerminalApp({ windowId, args }: AppProps) {
         appId="terminal"
         shortcuts={SHORTCUTS}
         items={[
+          { label: "New Tab", shortcut: "Shift+Ctrl+T", action: addTab },
           {
             label: "New Window",
             shortcut: "Shift+Ctrl+N",
@@ -270,6 +292,16 @@ export default function TerminalApp({ windowId, args }: AppProps) {
           onSelect={setActive}
           onClose={closeTab}
           onMove={(id, to) => setTabs((all) => reorder(all, id, to))}
+          menu={(tab) => {
+            const index = tabs.findIndex((other) => other.id === tab.id);
+            const move = (step: number) => setTabs((all) => reorder(all, tab.id, index + step));
+            return [
+              { label: "Move Terminal Left", disabled: !index, action: () => move(-1) },
+              { label: "Move Terminal Right", disabled: index === tabs.length - 1, action: () => move(1) },
+              "separator",
+              { label: "Close Terminal", action: () => closeTab(tab.id) },
+            ];
+          }}
           className="bg-header p-1 text-fg [&>[role=tab]]:max-w-none"
         />
       )}
@@ -337,6 +369,14 @@ export default function TerminalApp({ windowId, args }: AppProps) {
             />
           ))}
       </div>
+      {closing !== null && (
+        <Dialog
+          title="Close This Terminal?"
+          body="There is still a process running in this terminal. Closing the terminal will kill it."
+          onCancel={() => setClosing(null)}
+          actions={[{ label: "Close Terminal", style: "danger", run: () => closeTab(closing, true) }]}
+        />
+      )}
       {showPrefs && <Preferences prefs={prefs} onClose={() => setShowPrefs(false)} />}
     </div>
   );
@@ -352,76 +392,58 @@ const CURSORS: [TermPrefs["cursor"], string][] = [
 function Preferences({ prefs, onClose }: { prefs: TermPrefs; onClose: () => void }) {
   const set = useOS.getState().setSetting;
   return (
-    <div
-      className="absolute inset-0 z-50 grid place-items-center bg-black/40 p-4 text-fg"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
-    >
-      <div
-        role="dialog"
-        aria-label="Preferences"
-        className="anim-pop flex max-h-full w-full max-w-[520px] flex-col overflow-hidden rounded-xl bg-window shadow-2xl"
-      >
-        <header className="relative flex h-[46px] shrink-0 items-center justify-center border-b border-line bg-header">
-          <span className="text-sm font-bold">Preferences — Unnamed</span>
-          <button autoFocus aria-label="Close" className="btn btn-flat absolute right-2" onClick={onClose}>
-            <X className="size-4" />
-          </button>
-        </header>
-        <div className="overflow-y-auto p-6">
-          <PrefGroup title="Text">
-            <PrefRow title="Font Size" subtitle="Ubuntu Mono">
-              <input
-                type="number"
-                aria-label="Font Size"
-                min={MIN_FONT}
-                max={MAX_FONT}
-                value={prefs.fontSize}
-                className="field w-20"
-                onChange={(e) => {
-                  const size = Number(e.target.value);
-                  if (size >= MIN_FONT && size <= MAX_FONT) set("termFontSize", size);
-                }}
-              />
-            </PrefRow>
-            <PrefRow title="Cursor Shape">
-              <select
-                aria-label="Cursor Shape"
-                className="field"
-                value={prefs.cursor}
-                onChange={(e) => set("termCursor", e.target.value as TermPrefs["cursor"])}
-              >
-                {CURSORS.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </PrefRow>
-            <PrefRow title="Cursor Blinking">
-              <Switch label="Cursor Blinking" checked={prefs.blink} onChange={(value) => set("termBlink", value)} />
-            </PrefRow>
-          </PrefGroup>
-          <PrefGroup title="Colors" description="Built-in schemes">
-            {(Object.keys(SCHEMES) as SchemeId[]).map((id) => (
-              <PrefRow
-                key={id}
-                title={SCHEMES[id].label}
-                onActivate={() => set("termScheme", id)}
-                prefix={
-                  <span
-                    className="grid size-8 place-items-center rounded-md border border-line font-mono text-xs"
-                    style={{ background: SCHEMES[id].background, color: SCHEMES[id].foreground }}
-                  >
-                    $_
-                  </span>
-                }
-                suffix={prefs.scheme === id ? <span className="text-sm font-bold text-accent">✓</span> : undefined}
-              />
+    <PreferencesDialog title="Preferences — Unnamed" onClose={onClose}>
+      <PrefGroup title="Text">
+        <PrefRow title="Font Size" subtitle="Ubuntu Sans Mono">
+          <input
+            type="number"
+            aria-label="Font Size"
+            min={MIN_FONT}
+            max={MAX_FONT}
+            value={prefs.fontSize}
+            className="field w-20"
+            onChange={(e) => {
+              const size = Number(e.target.value);
+              if (size >= MIN_FONT && size <= MAX_FONT) set("termFontSize", size);
+            }}
+          />
+        </PrefRow>
+        <PrefRow title="Cursor Shape">
+          <select
+            aria-label="Cursor Shape"
+            className="field"
+            value={prefs.cursor}
+            onChange={(e) => set("termCursor", e.target.value as TermPrefs["cursor"])}
+          >
+            {CURSORS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
             ))}
-          </PrefGroup>
-        </div>
-      </div>
-    </div>
+          </select>
+        </PrefRow>
+        <PrefRow title="Cursor Blinking">
+          <Switch label="Cursor Blinking" checked={prefs.blink} onChange={(value) => set("termBlink", value)} />
+        </PrefRow>
+      </PrefGroup>
+      <PrefGroup title="Colors" description="Built-in schemes">
+        {(Object.keys(SCHEMES) as SchemeId[]).map((id) => (
+          <PrefRow
+            key={id}
+            title={SCHEMES[id].label}
+            onActivate={() => set("termScheme", id)}
+            prefix={
+              <span
+                className="grid size-8 place-items-center rounded-md border border-line font-mono text-xs"
+                style={{ background: SCHEMES[id].background, color: SCHEMES[id].foreground }}
+              >
+                $_
+              </span>
+            }
+            suffix={prefs.scheme === id ? <span className="text-sm font-bold text-accent">✓</span> : undefined}
+          />
+        ))}
+      </PrefGroup>
+    </PreferencesDialog>
   );
 }

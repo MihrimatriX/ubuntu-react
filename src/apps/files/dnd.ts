@@ -1,8 +1,11 @@
 // HTML5 drag-and-drop of VFS paths between Files windows, the sidebar and the desktop. Dropping moves
 // (Ctrl copies); dropping onto Trash trashes. Moves into the same folder or into themselves are skipped.
+// Files dragged in from the real computer are imported.
 import type { DragEvent } from "react";
-import { TRASH, cp, dirname, mv, trash } from "../../os/fs";
+import { HOME, TRASH, cp, dirname, mv, trash } from "../../os/fs";
 import { tryFs } from "../../os/store";
+import { hasRealFiles, importDrop } from "../../os/transfer";
+import { undoable } from "./undo";
 
 const TYPE = "application/x-vfs-paths";
 
@@ -11,24 +14,33 @@ export function dragPaths(event: DragEvent, paths: string[]) {
   event.dataTransfer.effectAllowed = "copyMove";
 }
 
-export const acceptsPaths = (event: DragEvent) => event.dataTransfer.types.includes(TYPE);
+export const acceptsPaths = ({ dataTransfer }: DragEvent) =>
+  dataTransfer.types.includes(TYPE) || hasRealFiles(dataTransfer);
 
-export function dropPaths(event: DragEvent, dir: string) {
-  const raw = event.dataTransfer.getData(TYPE);
-  if (!raw) return;
+/** The paths of a drop; empty for files of the real computer, and before the drop, when browsers hide them. */
+export const draggedPaths = (event: DragEvent) => JSON.parse(event.dataTransfer.getData(TYPE) || "[]") as string[];
+
+/** Drops into `dir`; the promise of an import resolves when its files are there. */
+export function dropPaths(event: DragEvent, dir: string): Promise<unknown> | undefined {
+  const dragged = draggedPaths(event);
+  if (!dragged.length && !hasRealFiles(event.dataTransfer)) return;
   event.preventDefault();
   event.stopPropagation();
-  const paths = (JSON.parse(raw) as string[]).filter(
-    (path) => dirname(path) !== dir && !`${dir}/`.startsWith(`${path}/`),
+  if (!dragged.length) return dir === TRASH ? undefined : importDrop(dir, event.dataTransfer);
+  // The desktop's Home and Trash icons stay what they are, wherever they are dropped.
+  const paths = dragged.filter(
+    (path) => path !== HOME && path !== TRASH && dirname(path) !== dir && !`${dir}/`.startsWith(`${path}/`),
   );
   if (!paths.length) return;
-  tryFs(
-    (fs) =>
-      paths.reduce(
-        (next, path) =>
-          dir === TRASH ? trash(next, path) : event.ctrlKey ? cp(next, path, dir, true) : mv(next, path, dir),
-        fs,
-      ),
-    "Move",
+  undoable(() =>
+    tryFs(
+      (fs) =>
+        paths.reduce(
+          (next, path) =>
+            dir === TRASH ? trash(next, path) : event.ctrlKey ? cp(next, path, dir, true) : mv(next, path, dir),
+          fs,
+        ),
+      "Move",
+    ),
   );
 }

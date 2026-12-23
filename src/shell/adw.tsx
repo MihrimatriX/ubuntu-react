@@ -3,7 +3,7 @@
 // states, header-bar icon buttons, and boxed-list preference groups/rows.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { create } from "zustand";
-import { ChevronRight, ExternalLink, Menu as MenuIcon, X } from "lucide-react";
+import { ChevronRight, ExternalLink, Menu as MenuIcon, X } from "../os/symbolic";
 import { appById } from "../apps/registry";
 import { useOS, type MenuItem } from "../os/store";
 import { focusedWindow } from "../os/windows";
@@ -374,6 +374,43 @@ export function StatusPage({
 }
 
 /* ---------- Preferences (boxed lists) ---------- */
+
+/** AdwPreferencesDialog: a sheet of PrefGroups over the window; every change applies at once. */
+export function PreferencesDialog({
+  title = "Preferences",
+  onClose,
+  children,
+}: {
+  title?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="absolute inset-0 z-50 grid place-items-center bg-black/40 p-4 text-fg"
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-label="Preferences"
+        className="anim-pop flex max-h-full w-full max-w-[500px] flex-col overflow-hidden rounded-xl bg-window shadow-2xl"
+      >
+        <header className="relative flex h-[46px] shrink-0 items-center justify-center border-b border-line bg-header">
+          <span className="text-sm font-bold">{title}</span>
+          <button autoFocus aria-label="Close" className="btn btn-flat absolute right-2" onClick={onClose}>
+            <X className="size-4" />
+          </button>
+        </header>
+        <div className="overflow-y-auto p-6">{children}</div>
+      </div>
+    </div>
+  );
+}
 
 export function PrefGroup({
   title,

@@ -2,13 +2,13 @@
 // bar adds a world clock, an alarm or a timer for the visible page. Timers and the stopwatch live in small
 // stores (model.ts), so they keep counting on other tabs and after the window closes.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { AlarmClock, Globe, Hourglass, Plus, Timer as StopwatchIcon } from "lucide-react";
+import { AlarmClock, Globe, Hourglass, Plus, Timer as StopwatchIcon } from "../../os/symbolic";
 import { HeaderSlot } from "../../shell/chrome";
 import { HeaderButton, MainMenu, ViewSwitcher, type ShortcutGroup } from "../../shell/adw";
 import type { AppProps } from "../registry";
-import { stopwatch, useStopwatch } from "./model";
+import { stopwatch, useRinging, useStopwatch } from "./model";
 import { World } from "./world";
-import { Alarms } from "./alarms";
+import { Alarms, Ringing } from "./alarms";
 import { Stopwatch, Timers } from "./timing";
 import type { PageProps } from "./widgets";
 
@@ -49,6 +49,7 @@ export default function Clocks({ windowId }: AppProps) {
   const [adding, setAdding] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const { add, Page } = PAGES[page];
+  const alarm = useRinging((state) => state.alarm);
 
   useEffect(() => {
     root.current?.focus();
@@ -100,7 +101,7 @@ export default function Clocks({ windowId }: AppProps) {
       <MainMenu windowId={windowId} appId="clocks" shortcuts={SHORTCUTS} />
       {/* Not positioned, so the pages' dialogs cover the whole window instead of scrolling with the list. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <Page adding={adding} setAdding={setAdding} />
+        {alarm ? <Ringing alarm={alarm} /> : <Page adding={adding} setAdding={setAdding} />}
       </div>
     </div>
   );

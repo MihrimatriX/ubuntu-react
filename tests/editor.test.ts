@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { HOME, write } from "../src/os/fs";
 import { seedFs } from "../src/os/seed";
-import { recentDocuments } from "../src/apps/editor/TextEditor";
-import { prefsFor } from "../src/apps/editor/cm";
+import { loadText, recentDocuments, statisticsOf } from "../src/apps/editor/documents";
+import { LANGUAGES, languageName, languageOf } from "../src/apps/editor/languages";
 
 test("Open popover lists recent text documents in the home folder, newest first", async () => {
   let fs = seedFs();
@@ -14,12 +14,25 @@ test("Open popover lists recent text documents in the home folder, newest first"
   expect(recent[0]).toBe(`${HOME}/Documents/new.md`);
   expect(recent).not.toContain(`${HOME}/.hidden.txt`);
   expect(recent).not.toContain("/etc/hosts.txt");
-  expect(recent.length).toBeLessThanOrEqual(8);
+  expect(recent.length).toBeLessThanOrEqual(12);
 });
 
-test("prefs extension only adds line wrapping when asked", () => {
-  const off = prefsFor({ lineNumbers: false, highlightLine: false, wrap: false, rightMargin: false }) as unknown[];
-  const on = prefsFor({ lineNumbers: true, highlightLine: true, wrap: true, rightMargin: true }) as unknown[];
-  expect(off[0]).toEqual([]);
-  expect(on[0]).not.toEqual([]);
+test("the document type follows the file name, and every type loads", () => {
+  expect(languageName(`${HOME}/.bashrc`)).toBe("sh");
+  expect(languageName("/etc/os-release")).toBe(".ini");
+  expect(languageName("/a/Dockerfile")).toBe("Dockerfile");
+  expect(languageName("/a/notes.xyz")).toBe("Plain Text");
+  for (const { label } of LANGUAGES) expect(languageOf(label)).toBeDefined();
+});
+
+test("statistics count words and characters of any script", () => {
+  expect(statisticsOf("Merhaba dünya!\nit's 2 😀\n")).toEqual({ lines: 3, words: 4, characters: 24, letters: 19 });
+  expect(statisticsOf("")).toEqual({ lines: 0, words: 0, characters: 0, letters: 0 });
+});
+
+test("files that are not text are refused", async () => {
+  const node = { type: "file" as const, mtime: 0, size: 1 };
+  expect(loadText({ ...node, content: "plain" })).toBe("plain");
+  expect(loadText({ ...node, content: "a\0b" })).toBeNull();
+  expect(await loadText({ ...node, mime: "image/png", content: "data:image/png;base64,iVBORw0KGgoAAA==" })).toBeNull();
 });

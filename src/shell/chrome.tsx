@@ -2,9 +2,10 @@
 // the libadwaita segmented switcher (Calculator, System Monitor, Clocks) and a closable tab strip
 // (Terminal, Text Editor, Firefox). The rest of libadwaita (Main Menu, About, toasts, status pages,
 // preference rows) lives in adw.tsx.
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Plus, X } from "lucide-react";
+import { useOS, type MenuItem } from "../os/store";
+import { Plus, X } from "../os/symbolic";
 
 /** Save callbacks registered by apps with unsaved state, used by the close-confirmation dialog. */
 export const saveHandlers = new Map<string, () => boolean>();
@@ -51,6 +52,12 @@ export function Dialog({
   children?: ReactNode;
 }) {
   const primary = actions.findLast((action) => !action.disabled);
+  const box = useRef<HTMLDivElement>(null);
+  // Extra content without a field of its own leaves the focus to the suggested response.
+  useEffect(() => {
+    if (!box.current?.contains(document.activeElement))
+      [...box.current!.querySelectorAll<HTMLElement>("footer button:enabled")].at(-1)?.focus();
+  }, []);
   return (
     <div
       className="absolute inset-0 z-50 grid place-items-center bg-black/40 p-4"
@@ -65,14 +72,15 @@ export function Dialog({
       }}
     >
       <div
+        ref={box}
         role="alertdialog"
         aria-label={title}
-        className="anim-pop w-full max-w-[372px] rounded-[14px] bg-popover px-6 pb-6 pt-8 text-center text-fg shadow-2xl"
+        className="anim-pop max-h-full w-full max-w-[372px] overflow-y-auto rounded-[14px] bg-popover px-6 pb-6 pt-8 text-center text-fg shadow-2xl"
       >
         <h3 className="text-xl font-bold leading-tight">{title}</h3>
         {body && <div className="mt-2.5 text-sm text-fg-dim">{body}</div>}
         {children && <div className="mt-4 text-left">{children}</div>}
-        <div className="mt-6 flex gap-3 [&>*]:flex-1 [&>*]:!h-10 [&>*]:!rounded-full">
+        <footer className="mt-6 flex gap-3 [&>*]:flex-1 [&>*]:!h-10 [&>*]:!rounded-full">
           <button autoFocus={!children} className="btn" onClick={onCancel}>
             {cancelLabel ?? (actions.length ? "Cancel" : "Close")}
           </button>
@@ -86,7 +94,7 @@ export function Dialog({
               {action.label}
             </button>
           ))}
-        </div>
+        </footer>
       </div>
     </div>
   );
@@ -141,6 +149,39 @@ export function Switch({
   );
 }
 
+/** A GtkScale: native range input (keyboard and a11y for free) drawn with Yaru's trough and knob. */
+export function Range({
+  value,
+  min = 0,
+  max = 100,
+  step,
+  label,
+  onChange,
+  className = "",
+}: {
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  label: string;
+  onChange: (value: number) => void;
+  className?: string;
+}) {
+  return (
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      aria-label={label}
+      className={`range ${className}`}
+      style={{ "--fill": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
+      onChange={(e) => onChange(Number(e.target.value))}
+    />
+  );
+}
+
 export function Segmented<T extends string>({
   value,
   options,
@@ -179,6 +220,8 @@ type TabProps<T> = {
   onAdd?: () => void;
   /** Enables drag-and-drop reordering: called with the dragged tab and the index it was dropped at. */
   onMove?: (id: number, toIndex: number) => void;
+  /** Right-click menu of a tab. */
+  menu?: (tab: T) => MenuItem[];
   className?: string;
 };
 
@@ -191,6 +234,7 @@ export function TabStrip<T extends { id: number }>({
   onClose,
   onAdd,
   onMove,
+  menu,
   className = "",
 }: TabProps<T>) {
   const [dragging, setDragging] = useState<number | null>(null);
@@ -202,7 +246,8 @@ export function TabStrip<T extends { id: number }>({
           role="tab"
           aria-selected={tab.id === active}
           tabIndex={0}
-          draggable={Boolean(onMove)}
+          draggable={Boolean(onMove) && tabs.length > 1}
+          data-grip={tabs.length === 1 || undefined}
           onDragStart={(e) => {
             e.dataTransfer.setData("application/x-tab", String(tab.id));
             e.dataTransfer.effectAllowed = "move";
@@ -218,6 +263,7 @@ export function TabStrip<T extends { id: number }>({
           onClick={() => onSelect(tab.id)}
           onKeyDown={(e) => e.key === "Enter" && onSelect(tab.id)}
           onAuxClick={(e) => e.button === 1 && onClose(tab.id)}
+          onContextMenu={(e) => menu && useOS.getState().openMenu(e, menu(tab))}
           className={`flex h-8 min-w-0 max-w-56 flex-1 items-center gap-2 rounded-md px-2 text-sm ${tab.id === active ? "bg-view font-bold shadow-sm" : "hover:bg-hover"} ${dragging === tab.id ? "opacity-60" : ""}`}
         >
           {icon?.(tab)}

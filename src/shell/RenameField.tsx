@@ -1,6 +1,6 @@
 // Inline rename input shared by Desktop and Files: selects the name without extension, Enter/blur commits, Esc cancels.
 import { useEffect, useRef } from "react";
-import { basename } from "../os/fs";
+import { basename, dirname } from "../os/fs";
 import { renamePath } from "../os/launch";
 
 export function RenameField({
@@ -9,7 +9,8 @@ export function RenameField({
   className = "",
 }: {
   path: string;
-  onDone: () => void;
+  /** Called with the new path, or without one when the name stays. */
+  onDone: (renamed?: string) => void;
   className?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -19,9 +20,13 @@ export function RenameField({
     ref.current?.focus();
     ref.current?.setSelectionRange(0, dot > 0 ? dot : name.length);
   }, [name]);
+  const finished = useRef(false); // Enter commits, and the blur that follows must not do it again
   const commit = () => {
-    renamePath(path, ref.current?.value ?? name);
-    onDone();
+    if (finished.current) return;
+    finished.current = true;
+    const next = ref.current?.value ?? name;
+    if (renamePath(path, next)) onDone(`${dirname(path) === "/" ? "" : dirname(path)}/${next.trim()}`);
+    else onDone();
   };
   return (
     <input
@@ -34,7 +39,10 @@ export function RenameField({
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Enter") commit();
-        if (e.key === "Escape") onDone();
+        if (e.key === "Escape") {
+          finished.current = true;
+          onDone();
+        }
       }}
       className={`w-full rounded bg-view px-1 text-center text-sm text-fg outline-2 outline-accent ${className}`}
     />

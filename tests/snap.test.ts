@@ -71,6 +71,10 @@ describe("clamp/resize/cascade", () => {
     const first = cascade(0, { w: 800, h: 600 }, area);
     expect(cascade(1, { w: 800, h: 600 }, area).x - first.x).toBe(28);
     expect(cascade(0, { w: 5000, h: 5000 }, area)).toEqual(area);
+    for (let i = 0; i < 40; i++) {
+      const { x, y } = cascade(i, { w: 800, h: 600 }, area);
+      expect(x >= area.x && x + 800 <= area.x + area.w && y >= area.y && y + 600 <= area.y + area.h).toBe(true);
+    }
   });
 });
 

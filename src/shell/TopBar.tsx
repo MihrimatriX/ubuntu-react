@@ -3,30 +3,33 @@
 // corner (opens the Overview when enabled); battery state comes from the Battery Status API when available.
 import { useEffect, useState } from "react";
 import {
-  BatteryCharging,
-  BatteryFull,
-  BatteryLow,
-  BatteryMedium,
+  Battery,
   BellOff,
   Bluetooth,
+  Moon,
+  Plane,
   Power,
+  Volume0,
+  Volume1,
   Volume2,
   VolumeX,
   Wifi,
-  WifiOff,
-} from "lucide-react";
-import { useOS } from "../os/store";
-import { workspaceCount } from "../os/windows";
+  Wifi1,
+  Wifi2,
+} from "../os/symbolic";
+import { NETWORKS, nightLightActive, useOS, type Settings } from "../os/store";
+import { isFullscreen, workspaceCount } from "../os/windows";
 import { CalendarPopover } from "./CalendarPopover";
 import { QuickSettings } from "./QuickSettings";
 
-/** Current time, refreshed at each minute boundary. */
-export function useMinute(): Date {
+/** Current time, refreshed at each minute boundary (or every second). */
+export function useMinute(seconds = false): Date {
   const [now, setNow] = useState(() => new Date());
+  const step = seconds ? 1000 : 60_000;
   useEffect(() => {
-    const timer = setTimeout(() => setNow(new Date()), 60_000 - (Date.now() % 60_000) + 50);
+    const timer = setTimeout(() => setNow(new Date()), step - (Date.now() % step) + 20);
     return () => clearTimeout(timer);
-  }, [now]);
+  }, [now, step]);
   return now;
 }
 
@@ -52,34 +55,68 @@ export function useBattery() {
   return battery;
 }
 
-const batteryIcon = ({ level, charging }: { level: number; charging: boolean }) =>
-  charging ? <BatteryCharging /> : level > 60 ? <BatteryFull /> : level > 25 ? <BatteryMedium /> : <BatteryLow />;
+export function VolumeIcon({ volume, className }: { volume: number; className?: string }) {
+  const Icon = volume === 0 ? VolumeX : volume < 34 ? Volume0 : volume < 67 ? Volume1 : Volume2;
+  return <Icon className={className} />;
+}
 
-export const formatTime = (date: Date, clock24: boolean) =>
-  date.toLocaleTimeString("en-US", { hour: clock24 ? "2-digit" : "numeric", minute: "2-digit", hour12: !clock24 });
+/** The status glyphs of the top bar and the lock screen, in GNOME's order. */
+export function StatusIcons({ settings }: { settings: Settings }) {
+  const battery = useBattery();
+  const signal = NETWORKS.find(([name]) => name === settings.wifiNetwork)?.[1] ?? 3;
+  const Signal = signal > 2 ? Wifi : signal > 1 ? Wifi2 : Wifi1;
+  return (
+    <>
+      {nightLightActive(settings, new Date()) && <Moon />}
+      {settings.bluetooth && settings.btConnected.length > 0 && <Bluetooth />}
+      {settings.wifi ? <Signal /> : !settings.bluetooth && <Plane />}
+      <VolumeIcon volume={settings.volume} />
+      <Battery {...battery} />
+      {settings.batteryPercent && <span className="-ml-1 font-normal tabular-nums">{battery.level} %</span>}
+    </>
+  );
+}
 
-type Popover = "none" | "calendar" | "quick";
+export const formatTime = (date: Date, clock24: boolean, seconds = false) =>
+  date.toLocaleTimeString("en-US", {
+    hour: clock24 ? "2-digit" : "numeric",
+    minute: "2-digit",
+    second: seconds ? "2-digit" : undefined,
+    hour12: !clock24,
+  });
+
+/** The clock as Settings › Date & Time wants it: "Wed Aug 28  14:05:09". */
+function clockLabel(now: Date, { clockWeekday, clockDate, clockSeconds, clock24 }: Settings) {
+  const day = [
+    clockWeekday && now.toLocaleDateString("en-US", { weekday: "short" }),
+    clockDate && now.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+  ].filter(Boolean);
+  return [day.join(" "), formatTime(now, clock24, clockSeconds)].filter(Boolean).join("\u00a0\u00a0");
+}
 
 export function TopBar() {
-  const now = useMinute();
   const settings = useOS((state) => state.settings);
+  const now = useMinute(settings.clockSeconds);
   const workspace = useOS((state) => state.workspace);
   const count = useOS(workspaceCount);
   const overlay = useOS((state) => state.overlay);
   const unread = useOS((state) => state.notes.length > 0);
-  const [popover, setPopover] = useState<Popover>("none");
-  const battery = useBattery();
+  const covered = useOS(isFullscreen);
+  const popover = useOS((state) => state.panel);
+  const setPopover = useOS((state) => state.setPanel);
   useEffect(() => {
     if (popover === "none") return;
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && setPopover("none");
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [popover]);
-  const toggle = (next: Popover) => setPopover((current) => (current === next ? "none" : next));
+  }, [popover, setPopover]);
+  const toggle = (next: "calendar" | "quick") => setPopover(popover === next ? "none" : next);
   const pill = "flex h-6 items-center rounded-full px-3 hover:bg-white/15 aria-expanded:bg-white/20";
 
   return (
-    <header className="fixed inset-x-0 top-0 z-[6000] flex h-8 items-center justify-between bg-black px-1.5 text-sm font-medium text-white">
+    <header
+      className={`fixed inset-x-0 top-0 z-[6000] h-8 items-center justify-between bg-[#131313] px-1.5 text-sm font-bold text-[#f2f2f2] ${covered ? "hidden" : "flex"}`}
+    >
       <div
         aria-hidden
         className="absolute left-0 top-0 size-1"
@@ -91,22 +128,22 @@ export function TopBar() {
         aria-label="Activities"
         aria-expanded={overlay !== "none"}
         className={`${pill} gap-1.5`}
+        onWheel={(e) => useOS.getState().switchWorkspace(workspace + Math.sign(e.deltaY))}
         onClick={() => useOS.getState().setOverlay(overlay === "none" ? "overview" : "none")}
       >
         {Array.from({ length: count }, (_, index) => (
           <i
             key={index}
-            className={`block h-2 rounded-full bg-white transition-all ${index === workspace ? "w-8" : "w-2 opacity-60"}`}
+            className={`block h-2 rounded-full bg-[#f2f2f2] transition-all ${index === workspace ? "w-8" : "w-2 opacity-50"}`}
           />
         ))}
       </button>
       <button
         aria-expanded={popover === "calendar"}
-        className={`${pill} absolute left-1/2 -translate-x-1/2 gap-2`}
+        className={`${pill} absolute left-1/2 -translate-x-1/2 gap-2 whitespace-nowrap tabular-nums`}
         onClick={() => toggle("calendar")}
       >
-        {now.toLocaleDateString("en-US", { month: "short", day: "numeric" })}&nbsp;&nbsp;
-        {formatTime(now, settings.clock24)}
+        {clockLabel(now, settings)}
         {settings.dnd ? (
           <BellOff className="size-3.5" />
         ) : (
@@ -117,12 +154,10 @@ export function TopBar() {
         aria-label="System menu"
         aria-expanded={popover === "quick"}
         className={`${pill} gap-2.5 [&>svg]:size-4`}
+        onWheel={(e) => useOS.getState().showOsd("volume", -Math.sign(e.deltaY) * 5)}
         onClick={() => toggle("quick")}
       >
-        {settings.wifi ? <Wifi /> : <WifiOff />}
-        {settings.bluetooth && <Bluetooth />}
-        {settings.volume > 0 ? <Volume2 /> : <VolumeX />}
-        {batteryIcon(battery)}
+        <StatusIcons settings={settings} />
         <Power />
       </button>
       {popover !== "none" && (

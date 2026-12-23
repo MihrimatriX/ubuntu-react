@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import { evaluate, evaluateInteger, formatInteger, formatNumber } from "../src/lib/calc";
+import { describe, expect, test } from "bun:test";
+import { evaluate, evaluateInteger, formatInteger, formatNumber, parseAssignment } from "../src/lib/calc";
+import { convert, parseConversion } from "../src/lib/convert";
 import { FINANCIAL } from "../src/lib/finance";
 
 test("precedence and associativity", () => {
@@ -82,4 +83,37 @@ test("financial functions", () => {
   expect(fn("gpm")([75, 0.25])).toBe(100);
   expect(fn("term")([100, 1257.789, 0.05])).toBeCloseTo(10, 3);
   expect(() => fn("gpm")([75, 1])).toThrow("Margin");
+});
+
+test("variables: assignment, use, implicit multiplication and reserved names", () => {
+  expect(parseAssignment("x = 5+2")).toEqual({ name: "x", value: "5+2" });
+  expect(parseAssignment("5+2")).toBeNull();
+  expect(() => parseAssignment("pi = 3")).toThrow("reserved");
+  expect(evaluate("2x+energy", { variables: { x: 7, energy: 1 } })).toBe(15);
+  // The constant still works next to a longer name that starts with it.
+  expect(evaluate("e+energy", { variables: { energy: 1 } })).toBeCloseTo(Math.E + 1);
+});
+
+describe("unit conversion", () => {
+  const converted = (text: string) => {
+    const { value, from, to } = parseConversion(text)!;
+    return Number(formatNumber(convert(evaluate(value), from, to)));
+  };
+  test("reads sums with units, in any case, with short and long names", () => {
+    expect(converted("5 km in mi")).toBeCloseTo(3.10685596, 7);
+    expect(converted("2*3 ft to m")).toBeCloseTo(1.8288);
+    expect(converted("1 GiB in MB")).toBeCloseTo(1073.741824);
+    expect(converted("10 Pounds in kg")).toBeCloseTo(4.5359237);
+    expect(converted("5 in in cm")).toBeCloseTo(12.7);
+    expect(parseConversion("5 km")).toBeNull();
+    expect(parseConversion("5 apples in mi")).toBeNull();
+  });
+  test("temperatures shift as well as scale", () => {
+    expect(converted("100 °C in °F")).toBe(212);
+    expect(converted("32 f to c")).toBe(0);
+    expect(converted("0 K in °C")).toBe(-273.15);
+  });
+  test("different kinds of unit do not mix", () => {
+    expect(() => converted("3 kg in km")).toThrow("Cannot convert Kilograms to Kilometers");
+  });
 });

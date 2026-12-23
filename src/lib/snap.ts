@@ -14,6 +14,17 @@ const HEADER_HEIGHT = 46;
 
 export const dockThickness = (iconSize: number) => iconSize + 20;
 
+/** The strip of screen the dock occupies. */
+export function dockRect(view: Size, position: DockPosition, iconSize: number): Rect {
+  const size = dockThickness(iconSize);
+  const side = { y: TOPBAR_HEIGHT, w: size, h: view.h - TOPBAR_HEIGHT };
+  if (position === "bottom") return { x: 0, y: view.h - size, w: view.w, h: size };
+  return { ...side, x: position === "left" ? 0 : view.w - size };
+}
+
+export const intersects = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
 export function workArea(view: Size, dock: { position: DockPosition; iconSize: number; autohide: boolean }): Rect {
   const thickness = dock.autohide ? 0 : dockThickness(dock.iconSize);
   const area = { x: 0, y: TOPBAR_HEIGHT, w: view.w, h: view.h - TOPBAR_HEIGHT };
@@ -61,14 +72,12 @@ export function resizeRect(start: Rect, edge: Edge, dx: number, dy: number, min:
   return { x, y, w, h };
 }
 
-/** Initial placement: centered in the area, shifted diagonally for each already-open window. */
+/** Initial placement: centered, shifted diagonally for each already-open window, starting over at the area's edge. */
 export function cascade(index: number, size: Size, area: Rect): Rect {
   const w = Math.min(size.w, area.w);
   const h = Math.min(size.h, area.h);
-  const offset = (index % 8) * 28;
-  const x = area.x + Math.max(0, (area.w - w) / 2) + offset;
-  const y = area.y + Math.max(0, (area.h - h) / 2) + offset;
-  return clampRect({ x: Math.round(x), y: Math.round(y), w, h }, area);
+  const place = (start: number, room: number) => start + room + ((index * 28) % (room + 1));
+  return { x: place(area.x, Math.floor((area.w - w) / 2)), y: place(area.y, Math.floor((area.h - h) / 2)), w, h };
 }
 
 /**
