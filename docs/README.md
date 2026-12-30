@@ -86,8 +86,8 @@ SIZE=1200x630 DIR=public bun e2e/shot.ts overview && mv public/overview.png publ
 
 ### Paketler ve güvenlik
 
-Bütün paketler en son sürümdedir ve `bun audit` ile `npm audit` açık bulmaz. Dependabot haftalık güncelleme PR'ı
-açar; `.github/workflows/pages.yml` her PR'da tip denetimi, lint, biçim ve testleri çalıştırır.
+Bütün paketler en son sürümdedir ve `bun audit` ile `npm audit` açık bulmaz. `.github/workflows/pages.yml` her PR'da
+tip denetimi, lint, biçim ve testleri çalıştırır.
 
 Tek istisna TypeScript'tir. `tsc` TypeScript 7'yi (`@typescript/native`) çalıştırır, ama typescript-eslint henüz 6.1'den
 eski bir API ister. Bu yüzden `typescript` adı TypeScript 6'ya takma addır. `npm install`'ın verdiği ERESOLVE hatası
